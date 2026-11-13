@@ -155,7 +155,7 @@ function AnimatedRoutes() {
 
       <Route path="/portal" element={
         <ProtectedRoute>
-          <RoleGate allowedRoles={['Cliente']}>
+          <RoleGate allowedRoles={['Cliente']} redirect>
             <PageTransition><PortalCliente /></PageTransition>
           </RoleGate>
         </ProtectedRoute>
@@ -163,58 +163,70 @@ function AnimatedRoutes() {
 
       <Route path="/dashboard" element={
         <ProtectedRoute>
-          <RoleGate allowedRoles={['Administrador', 'Veterinario', 'Recepcionista']}>
+          <RoleGate allowedRoles={['Administrador', 'Veterinario', 'Recepcionista']} redirect>
             <Layout><PageTransition><Dashboard /></PageTransition></Layout>
           </RoleGate>
         </ProtectedRoute>
       } />
       <Route path="/clientes" element={
         <ProtectedRoute>
-          <Layout><PageTransition><Clientes /></PageTransition></Layout>
+          <RoleGate allowedRoles={['Administrador', 'Veterinario', 'Recepcionista']} redirect>
+            <Layout><PageTransition><Clientes /></PageTransition></Layout>
+          </RoleGate>
         </ProtectedRoute>
       } />
       <Route path="/citas" element={
         <ProtectedRoute>
-          <Layout><PageTransition><Citas /></PageTransition></Layout>
+          <RoleGate allowedRoles={['Administrador', 'Veterinario', 'Recepcionista']} redirect>
+            <Layout><PageTransition><Citas /></PageTransition></Layout>
+          </RoleGate>
         </ProtectedRoute>
       } />
       <Route path="/historial" element={
         <ProtectedRoute>
-          <Layout><PageTransition><Historial /></PageTransition></Layout>
+          <RoleGate allowedRoles={['Administrador', 'Veterinario', 'Recepcionista']} redirect>
+            <Layout><PageTransition><Historial /></PageTransition></Layout>
+          </RoleGate>
         </ProtectedRoute>
       } />
       <Route path="/examenes-auxiliares" element={
         <ProtectedRoute>
-          <RoleGate allowedRoles={['Administrador', 'Veterinario', 'Recepcionista']}>
+          <RoleGate allowedRoles={['Administrador', 'Veterinario', 'Recepcionista']} redirect>
             <Layout><PageTransition><ExamenesAuxiliares /></PageTransition></Layout>
           </RoleGate>
         </ProtectedRoute>
       } />
       <Route path="/inventario" element={
         <ProtectedRoute>
-          <Layout><PageTransition><Inventario /></PageTransition></Layout>
+          <RoleGate allowedRoles={['Administrador', 'Veterinario', 'Recepcionista']} redirect>
+            <Layout><PageTransition><Inventario /></PageTransition></Layout>
+          </RoleGate>
         </ProtectedRoute>
       } />
       <Route path="/ventas" element={
         <ProtectedRoute>
-          <Layout><PageTransition><Ventas /></PageTransition></Layout>
+          <RoleGate allowedRoles={['Administrador', 'Veterinario', 'Recepcionista']} redirect>
+            <Layout><PageTransition><Ventas /></PageTransition></Layout>
+          </RoleGate>
         </ProtectedRoute>
       } />
       <Route path="/reportes" element={
         <ProtectedRoute>
-          <RoleGate allowedRoles={['Administrador', 'Recepcionista']}>
+          <RoleGate allowedRoles={['Administrador', 'Recepcionista']} redirect>
             <Layout><PageTransition><Reportes /></PageTransition></Layout>
           </RoleGate>
         </ProtectedRoute>
       } />
       <Route path="/auditoria" element={
         <ProtectedRoute>
-          <Layout><PageTransition><Auditoria /></PageTransition></Layout>
+          <RoleGate allowedRoles={['Administrador']} redirect>
+            <Layout><PageTransition><Auditoria /></PageTransition></Layout>
+          </RoleGate>
         </ProtectedRoute>
       } />
       <Route path="/usuarios" element={
         <ProtectedRoute>
-          <RoleGate allowedRoles={['Administrador']}>
+          <RoleGate allowedRoles={['Administrador']} redirect>
             <Layout><PageTransition><Usuarios /></PageTransition></Layout>
           </RoleGate>
         </ProtectedRoute>
