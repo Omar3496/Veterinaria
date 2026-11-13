@@ -418,6 +418,35 @@ public class ReportesAndDataSeederIntegrationTests {
                     .andExpect(jsonPath("$[0].estado", is("Programada")))
                     .andExpect(jsonPath("$[0].veterinario", is("vet")));
         }
+
+        @Test
+        @DisplayName("GET /api/citas/proximas returns only active future appointments ordered chronologically")
+        void testProximasCitasExcludesPastAndInactiveAppointments() throws Exception {
+            Cliente cli = new Cliente();
+            cli.setDni("88776655");
+            cli.setNombre("Marco Futuro");
+            cli.setTelefono("988776655");
+            cli.setEmail("marco@test.pe");
+            cli = clienteRepository.save(cli);
+
+            Mascota pet = crearMascota("Rex", "Perro", "Boxer", null, cli);
+            LocalDateTime ahora = LocalDateTime.now().withSecond(0).withNano(0);
+
+            crearCita(ahora.minusHours(2), "Cita Pasada", EstadoCita.PROGRAMADA, pet, vetUser);
+            crearCita(ahora.plusHours(1), "Cita Cancelada", EstadoCita.CANCELADA, pet, vetUser);
+            crearCita(ahora.plusHours(2), "Cita Completada", EstadoCita.COMPLETADA, pet, vetUser);
+            crearCita(ahora.plusHours(4), "Cita Pendiente Tarde", EstadoCita.PENDIENTE, pet, vetUser);
+            crearCita(ahora.plusHours(3), "Cita Programada Temprano", EstadoCita.PROGRAMADA, pet, vetUser);
+
+            mockMvc.perform(get("/api/citas/proximas")
+                            .header("Authorization", "Bearer " + tokenFor(recepUser)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$", hasSize(2)))
+                    .andExpect(jsonPath("$[0].motivo", is("Cita Programada Temprano")))
+                    .andExpect(jsonPath("$[0].estado", is("Programada")))
+                    .andExpect(jsonPath("$[1].motivo", is("Cita Pendiente Tarde")))
+                    .andExpect(jsonPath("$[1].estado", is("Pendiente")));
+        }
     }
 
     @Nested
@@ -509,10 +538,19 @@ public class ReportesAndDataSeederIntegrationTests {
                     .andExpect(jsonPath("$", hasSize(1)))
                     .andExpect(jsonPath("$[0].fecha", is("2026-10-15")))
                     .andExpect(jsonPath("$[0].total", is(200.0)));
+
+            // One-sided filter: fecha_inicio only
+            mockMvc.perform(get("/api/reportes/ventas")
+                            .param("fecha_inicio", "2026-10-15")
+                            .header("Authorization", "Bearer " + tokenFor(adminUser)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$", hasSize(2)))
+                    .andExpect(jsonPath("$[0].fecha", is("2026-10-15")))
+                    .andExpect(jsonPath("$[1].fecha", is("2026-10-25")));
         }
 
         @Test
-        @DisplayName("GET /api/reportes/productos returns top 10 products sorted by quantity sold descending")
+        @DisplayName("GET /api/reportes/productos returns top 10 products sorted by quantity sold descending and respects date filters")
         void testReporteProductosTop10() throws Exception {
             Cliente cli = new Cliente();
             cli.setDni("77665544");
@@ -521,10 +559,6 @@ public class ReportesAndDataSeederIntegrationTests {
             cli.setEmail("ana@test.pe");
             cli = clienteRepository.save(cli);
 
-            Producto p1 = crearProducto("SKU1", "Dog Food Premium", 50.0, 100, 5);
-            Producto p2 = crearProducto("SKU2", "Cat Food Tuna", 40.0, 100, 5);
-            Producto p3 = crearProducto("SKU3", "Shampoo Antipulgas", 25.0, 100, 5);
-
             Venta venta = new Venta();
             venta.setCliente(cli);
             venta.setUsuario(adminUser);
@@ -532,23 +566,32 @@ public class ReportesAndDataSeederIntegrationTests {
             venta.setFecha(LocalDateTime.of(2026, 10, 18, 12, 0));
             venta = ventaRepository.save(venta);
 
-            // Detalle 1: p1 -> 15 units
-            detalleVentaRepository.save(new DetalleVenta(null, venta, p1, 15, 50.0, 750.0));
-            // Detalle 2: p2 -> 30 units (top 1)
-            detalleVentaRepository.save(new DetalleVenta(null, venta, p2, 30, 40.0, 1200.0));
-            // Detalle 3: p3 -> 5 units
-            detalleVentaRepository.save(new DetalleVenta(null, venta, p3, 5, 25.0, 125.0));
+            // Create 12 products in Oct 2026 to verify top-10 SQL limit
+            for (int i = 1; i <= 12; i++) {
+                Producto prod = crearProducto("SKU" + i, String.format("Prod %02d", i), 10.0, 100, 5);
+                detalleVentaRepository.save(new DetalleVenta(null, venta, prod, i, 10.0, 10.0 * i));
+            }
+
+            // Extra out-of-range sale in Sep 2026 that should be excluded when filtering Oct
+            Venta ventaSep = new Venta();
+            ventaSep.setCliente(cli);
+            ventaSep.setUsuario(adminUser);
+            ventaSep.setTotal(500.0);
+            ventaSep.setFecha(LocalDateTime.of(2026, 9, 10, 12, 0));
+            ventaSep = ventaRepository.save(ventaSep);
+            Producto prodSep = crearProducto("SKUSEP", "Prod Septiembre", 10.0, 100, 5);
+            detalleVentaRepository.save(new DetalleVenta(null, ventaSep, prodSep, 99, 10.0, 990.0));
 
             mockMvc.perform(get("/api/reportes/productos")
+                            .param("fecha_inicio", "2026-10-01")
+                            .param("fecha_fin", "2026-10-31")
                             .header("Authorization", "Bearer " + tokenFor(adminUser)))
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$", hasSize(3)))
-                    .andExpect(jsonPath("$[0].nombre", is("Cat Food Tuna")))
-                    .andExpect(jsonPath("$[0].cantidad", is(30)))
-                    .andExpect(jsonPath("$[1].nombre", is("Dog Food Premium")))
-                    .andExpect(jsonPath("$[1].cantidad", is(15)))
-                    .andExpect(jsonPath("$[2].nombre", is("Shampoo Antipulgas")))
-                    .andExpect(jsonPath("$[2].cantidad", is(5)));
+                    .andExpect(jsonPath("$", hasSize(10)))
+                    .andExpect(jsonPath("$[0].nombre", is("Prod 12")))
+                    .andExpect(jsonPath("$[0].cantidad", is(12)))
+                    .andExpect(jsonPath("$[9].nombre", is("Prod 03")))
+                    .andExpect(jsonPath("$[9].cantidad", is(3)));
         }
     }
 
@@ -615,6 +658,16 @@ public class ReportesAndDataSeederIntegrationTests {
                     .andExpect(jsonPath("$[1].Cancelada", is(0)))
                     .andExpect(jsonPath("$[1].Programada", is(2)))
                     .andExpect(jsonPath("$[1].cantidad", is(2)));
+
+            // Filtered to November 2026 only
+            mockMvc.perform(get("/api/reportes/citas")
+                            .param("fecha_inicio", "2026-11-01")
+                            .param("fecha_fin", "2026-11-30")
+                            .header("Authorization", "Bearer " + tokenFor(adminUser)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$", hasSize(1)))
+                    .andExpect(jsonPath("$[0].mes", is("2026-11")))
+                    .andExpect(jsonPath("$[0].Programada", is(2)));
         }
 
         @Test
@@ -627,21 +680,24 @@ public class ReportesAndDataSeederIntegrationTests {
             cli.setEmail("lucas@test.pe");
             cli = clienteRepository.save(cli);
 
-            // Species with various casings
+            // Species with various casings + blank/null fallback
             crearMascota("Pet 1", "perro", "Mestizo", null, cli);
             crearMascota("Pet 2", "Perro", "Bulldog", null, cli);
             crearMascota("Pet 3", "PERRO", "Golden", null, cli);
             crearMascota("Pet 4", "gato", "Comun", null, cli);
             crearMascota("Pet 5", "GATO", "Siames", null, cli);
             crearMascota("Pet 6", "conejo", "Enano", null, cli);
+            crearMascota("Pet 7", null, "SinEspecie", null, cli);
+            crearMascota("Pet 8", "  ", "Blanco", null, cli);
 
             mockMvc.perform(get("/api/reportes/demografia")
                             .header("Authorization", "Bearer " + tokenFor(recepUser)))
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$", hasSize(3)))
+                    .andExpect(jsonPath("$", hasSize(4)))
                     .andExpect(jsonPath("$[?(@.name == 'Perro')].value", contains(3)))
                     .andExpect(jsonPath("$[?(@.name == 'Gato')].value", contains(2)))
                     .andExpect(jsonPath("$[?(@.name == 'Conejo')].value", contains(1)))
+                    .andExpect(jsonPath("$[?(@.name == 'Desconocida')].value", contains(2)))
                     // Frontend compatibility aliases:
                     .andExpect(jsonPath("$[?(@.especie == 'Perro')].cantidad", contains(3)));
         }

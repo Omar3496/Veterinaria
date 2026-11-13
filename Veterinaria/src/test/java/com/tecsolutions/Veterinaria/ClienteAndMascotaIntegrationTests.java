@@ -190,6 +190,37 @@ public class ClienteAndMascotaIntegrationTests {
         }
 
         @Test
+        @DisplayName("GET /api/clientes supports arbitrary skip/limit SQL pagination")
+        void testListClientsPaginationWithNonMultipleSkip() throws Exception {
+            for (int i = 3; i <= 5; i++) {
+                Cliente extra = new Cliente();
+                extra.setDni("3333333" + i);
+                extra.setNombre("Cliente Extra " + i);
+                extra.setTelefono("93333333" + i);
+                extra.setEmail("extra" + i + "@sirbull.pe");
+                clienteRepository.save(extra);
+            }
+
+            mockMvc.perform(get("/api/clientes")
+                            .header("Authorization", "Bearer " + tokenFor(adminUser))
+                            .param("skip", "1")
+                            .param("limit", "2"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$", hasSize(2)))
+                    .andExpect(jsonPath("$[0].dni").value("22222222"))
+                    .andExpect(jsonPath("$[1].dni").value("33333333"));
+
+            mockMvc.perform(get("/api/clientes")
+                            .header("Authorization", "Bearer " + tokenFor(adminUser))
+                            .param("skip", "3")
+                            .param("limit", "2"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$", hasSize(2)))
+                    .andExpect(jsonPath("$[0].dni").value("33333334"))
+                    .andExpect(jsonPath("$[1].dni").value("33333335"));
+        }
+
+        @Test
         @DisplayName("Cliente role is rejected with 403 when listing all clients")
         void testListClientsClienteForbidden() throws Exception {
             mockMvc.perform(get("/api/clientes")
@@ -628,14 +659,36 @@ public class ClienteAndMascotaIntegrationTests {
         }
 
         @Test
-        @DisplayName("Listing pets respects pagination parameters skip and limit")
+        @DisplayName("Listing pets respects pagination parameters skip and limit for staff and cliente")
         void testListPetsPagination() throws Exception {
+            for (int i = 2; i <= 4; i++) {
+                Mascota extra = new Mascota();
+                extra.setNombre("MascotaExtra" + i);
+                extra.setEspecie("Canino");
+                extra.setActivo(true);
+                extra.setPropietario(cliente1);
+                mascotaRepository.save(extra);
+            }
+
+            // Total 5 pets: skip=1, limit=2 -> [Michi, MascotaExtra2]
             mockMvc.perform(get("/api/mascotas")
                             .header("Authorization", "Bearer " + tokenFor(adminUser))
                             .param("skip", "1")
-                            .param("limit", "1"))
+                            .param("limit", "2"))
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$", hasSize(1)));
+                    .andExpect(jsonPath("$", hasSize(2)))
+                    .andExpect(jsonPath("$[0].nombre").value("Michi"))
+                    .andExpect(jsonPath("$[1].nombre").value("MascotaExtra2"));
+
+            // Cliente1 owns 4 pets (Bobi, MascotaExtra2, MascotaExtra3, MascotaExtra4): skip=1, limit=2
+            mockMvc.perform(get("/api/mascotas")
+                            .header("Authorization", "Bearer " + tokenFor(clienteUser1))
+                            .param("skip", "1")
+                            .param("limit", "2"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$", hasSize(2)))
+                    .andExpect(jsonPath("$[0].nombre").value("MascotaExtra2"))
+                    .andExpect(jsonPath("$[1].nombre").value("MascotaExtra3"));
         }
     }
 

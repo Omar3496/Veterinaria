@@ -7,8 +7,11 @@ import com.tecsolutions.Veterinaria.model.Mascota;
 import com.tecsolutions.Veterinaria.model.Usuario;
 import com.tecsolutions.Veterinaria.repository.ClienteRepository;
 import com.tecsolutions.Veterinaria.repository.MascotaRepository;
+import com.tecsolutions.Veterinaria.repository.OffsetPageRequest;
 import com.tecsolutions.Veterinaria.repository.UsuarioRepository;
 import static com.tecsolutions.Veterinaria.security.SecurityUtils.isClienteRole;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -56,6 +59,7 @@ public class MascotaService {
 
     @Transactional(readOnly = true)
     public List<MascotaDTO> listarMascotas(int skip, int limit, String currentUsername, String currentRole) {
+        Pageable pageable = OffsetPageRequest.of(skip, limit, Sort.by("id").ascending());
         if (isClienteRole(currentRole)) {
             if (currentUsername == null) {
                 return Collections.emptyList();
@@ -68,16 +72,12 @@ public class MascotaService {
             if (cliente == null) {
                 return Collections.emptyList();
             }
-            return mascotaRepository.findByPropietarioId(cliente.getId()).stream()
-                    .skip(Math.max(0, skip))
-                    .limit(limit > 0 ? limit : 100)
+            return mascotaRepository.findByPropietarioId(cliente.getId(), pageable).stream()
                     .map(mascotaMapper::toDTO)
                     .toList();
         }
 
-        return mascotaRepository.findAll().stream()
-                .skip(Math.max(0, skip))
-                .limit(limit > 0 ? limit : 100)
+        return mascotaRepository.findAll(pageable).getContent().stream()
                 .map(mascotaMapper::toDTO)
                 .toList();
     }

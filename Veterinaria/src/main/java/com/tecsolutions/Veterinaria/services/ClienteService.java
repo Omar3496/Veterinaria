@@ -9,8 +9,11 @@ import com.tecsolutions.Veterinaria.repository.CitaRepository;
 import com.tecsolutions.Veterinaria.repository.ClienteRepository;
 import com.tecsolutions.Veterinaria.repository.ConsultaRepository;
 import com.tecsolutions.Veterinaria.repository.MascotaRepository;
+import com.tecsolutions.Veterinaria.repository.OffsetPageRequest;
 import com.tecsolutions.Veterinaria.repository.UsuarioRepository;
 import com.tecsolutions.Veterinaria.repository.VentaRepository;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -54,9 +57,8 @@ public class ClienteService {
 
     @Transactional(readOnly = true)
     public List<ClienteDTO> listarClientes(int skip, int limit) {
-        return clienteRepository.findAll().stream()
-                .skip(Math.max(0, skip))
-                .limit(limit > 0 ? limit : 100)
+        Pageable pageable = OffsetPageRequest.of(skip, limit, Sort.by("id").ascending());
+        return clienteRepository.findAll(pageable).getContent().stream()
                 .map(clienteMapper::toDTO)
                 .toList();
     }
