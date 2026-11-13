@@ -100,8 +100,8 @@ public class ReporteService {
     }
 
     public List<ReporteVentaItemDTO> reporteVentas(LocalDate fechaInicio, LocalDate fechaFin) {
-        LocalDateTime start = fechaInicio != null ? fechaInicio.atStartOfDay() : MIN_FECHA;
-        LocalDateTime end = fechaFin != null ? fechaFin.atTime(LocalTime.MAX) : MAX_FECHA;
+        LocalDateTime start = startBound(fechaInicio);
+        LocalDateTime end = endBound(fechaFin);
 
         return ventaRepository.aggregateVentasByFechaBetween(start, end).stream()
                 .map(row -> {
@@ -116,15 +116,13 @@ public class ReporteService {
     }
 
     public List<ReporteProductoItemDTO> reporteProductos(LocalDate fechaInicio, LocalDate fechaFin) {
-        LocalDateTime start = fechaInicio != null ? fechaInicio.atStartOfDay() : MIN_FECHA;
-        LocalDateTime end = fechaFin != null ? fechaFin.atTime(LocalTime.MAX) : MAX_FECHA;
-
-        return detalleVentaRepository.findTopProductosVendidos(start, end, PageRequest.of(0, 10));
+        return detalleVentaRepository.findTopProductosVendidos(
+                startBound(fechaInicio), endBound(fechaFin), PageRequest.of(0, 10));
     }
 
     public List<ReporteCitaMesItemDTO> reporteCitas(LocalDate fechaInicio, LocalDate fechaFin) {
-        LocalDateTime start = fechaInicio != null ? fechaInicio.atStartOfDay() : MIN_FECHA;
-        LocalDateTime end = fechaFin != null ? fechaFin.atTime(LocalTime.MAX) : MAX_FECHA;
+        LocalDateTime start = startBound(fechaInicio);
+        LocalDateTime end = endBound(fechaFin);
 
         Map<String, ReporteCitaMesItemDTO> mesesMap = new TreeMap<>();
         for (Object[] row : citaRepository.countCitasByMesAndEstado(start, end)) {
@@ -163,5 +161,13 @@ public class ReporteService {
         return grouped.entrySet().stream()
                 .map(e -> new DemografiaItemDTO(e.getKey(), e.getValue()))
                 .toList();
+    }
+
+    private LocalDateTime startBound(LocalDate fechaInicio) {
+        return fechaInicio != null ? fechaInicio.atStartOfDay() : MIN_FECHA;
+    }
+
+    private LocalDateTime endBound(LocalDate fechaFin) {
+        return fechaFin != null ? fechaFin.atTime(LocalTime.MAX) : MAX_FECHA;
     }
 }

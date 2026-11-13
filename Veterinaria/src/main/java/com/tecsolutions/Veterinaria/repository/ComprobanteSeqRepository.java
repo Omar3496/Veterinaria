@@ -16,5 +16,5 @@ public interface ComprobanteSeqRepository extends JpaRepository<ComprobanteSeq, 
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT c FROM ComprobanteSeq c WHERE c.serie = :serie")
-    Optional<ComprobanteSeq> findWithLockBySerie(@Param("serie") String serie);
+    Optional<ComprobanteSeq> findBySerieForUpdate(@Param("serie") String serie);
 }
