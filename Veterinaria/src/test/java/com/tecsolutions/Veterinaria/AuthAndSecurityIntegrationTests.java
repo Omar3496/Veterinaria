@@ -20,10 +20,15 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.BeanCreationException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.context.support.PropertySourcesPlaceholderConfigurer;
+import org.springframework.core.env.MapPropertySource;
 import org.springframework.http.MediaType;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -31,9 +36,13 @@ import org.springframework.web.context.WebApplicationContext;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Stream;
 
 import static org.hamcrest.Matchers.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -469,10 +478,51 @@ public class AuthAndSecurityIntegrationTests {
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.detail").value("DNI o Teléfono ya registrado"));
         }
+
+        @Test
+        @DisplayName("Rejects usernames with path traversal or invalid characters with 400")
+        void registroClienteRejectsInvalidUsernamePattern() throws Exception {
+            for (String badUsername : List.of("../evil", "..\\evil", "user/name", "user name", "user..name", "user$1")) {
+                RegistroClienteRequestDTO req = RegistroClienteRequestDTO.builder()
+                        .username(badUsername)
+                        .password("pass123")
+                        .dni("33445566")
+                        .nombre("Usuario Invalido")
+                        .telefono("933445566")
+                        .email("invalid@gmail.com")
+                        .build();
+
+                mockMvc.perform(post("/api/registro-cliente")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(req)))
+                        .andExpect(status().isBadRequest())
+                        .andExpect(jsonPath("$.detail").isString());
+            }
+        }
+
+        @Test
+        @DisplayName("Accepts valid alphanumeric username with dots, underscores, and hyphens")
+        void registroClienteAcceptsValidUsernameCharacters() throws Exception {
+            RegistroClienteRequestDTO req = RegistroClienteRequestDTO.builder()
+                    .username("maria_gomez-01.pe")
+                    .password("pass123")
+                    .dni("44556677")
+                    .nombre("Maria Lopez")
+                    .telefono("944556677")
+                    .email("maria.lopez@gmail.com")
+                    .build();
+
+            mockMvc.perform(post("/api/registro-cliente")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(req)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.detail").value("Registro exitoso"));
+        }
     }
 
     @Nested
-    @DisplayName("5. Password Recovery & Reset Flow Tests")
+    @TestPropertySource(properties = "app.auth.expose-reset-token=true")
+    @DisplayName("5. Password Recovery & Reset Flow Tests (Explicit Token Exposure Enabled)")
     class PasswordRecoveryTests {
 
         @Test
@@ -607,6 +657,39 @@ public class AuthAndSecurityIntegrationTests {
     }
 
     @Nested
+    @DisplayName("5b. Password Recovery Privacy Default & Safe Email Filename Tests")
+    class PasswordRecoveryDefaultPrivacyTests {
+
+        @Test
+        @DisplayName("Recuperar password omits reset_token by default even for known email and writes safe numeric filename")
+        void recuperarPasswordOmitsTokenByDefaultAndUsesSafeFilename() throws Exception {
+            Path emailsDir = Path.of("emails");
+
+            RecuperarPasswordRequestDTO req = RecuperarPasswordRequestDTO.builder()
+                    .email("vet@sirbull.pe")
+                    .build();
+
+            mockMvc.perform(post("/api/recuperar-password")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(req)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.detail").value("Si el correo está registrado, recibirás un enlace de recuperación."))
+                    .andExpect(jsonPath("$.reset_token").doesNotExist())
+                    .andExpect(jsonPath("$.reset_url").doesNotExist());
+
+            assertFalse(passwordResetTokenRepository.findByUsuarioIdAndUsedFalse(vetUser.getId()).isEmpty());
+
+            assertTrue(Files.exists(emailsDir));
+            try (Stream<Path> s = Files.list(emailsDir)) {
+                List<String> matching = s.map(p -> p.getFileName().toString())
+                        .filter(name -> name.matches("^reset_" + vetUser.getId() + "_\\d{8}_\\d{6}\\.html$"))
+                        .toList();
+                assertFalse(matching.isEmpty(), "Expected email file named reset_<userId>_<yyyyMMdd_HHmmss>.html");
+            }
+        }
+    }
+
+    @Nested
     @DisplayName("6. Auditoria Interceptor & Controller Tests")
     class AuditoriaTests {
 
@@ -652,6 +735,89 @@ public class AuthAndSecurityIntegrationTests {
                             .header("Authorization", "Bearer " + vetToken))
                     .andExpect(status().isForbidden())
                     .andExpect(jsonPath("$.detail").value("No tienes permisos suficientes para realizar esta acción"));
+        }
+    }
+
+    @Nested
+    @DisplayName("7. GlobalExceptionHandler Safe Error Masking Tests")
+    class ErrorMaskingTests {
+
+        @Test
+        @DisplayName("Unhandled database exceptions return generic 500 error without leaking schema or SQL details")
+        void unhandledDatabaseExceptionMasksInternalDetails() throws Exception {
+            RegistroClienteRequestDTO req = RegistroClienteRequestDTO.builder()
+                    .username("overflowuser")
+                    .password("pass123")
+                    .dni("55667788")
+                    .nombre("N".repeat(300))
+                    .telefono("955667788")
+                    .email("overflow@gmail.com")
+                    .build();
+
+            MvcResult result = mockMvc.perform(post("/api/registro-cliente")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(req)))
+                    .andExpect(status().isInternalServerError())
+                    .andExpect(jsonPath("$.detail").value("Error interno del servidor"))
+                    .andReturn();
+
+            String body = result.getResponse().getContentAsString();
+            assertFalse(body.toLowerCase().contains("clientes"));
+            assertFalse(body.toLowerCase().contains("nombre"));
+            assertFalse(body.toLowerCase().contains("insert"));
+            assertFalse(body.toLowerCase().contains("sql"));
+        }
+    }
+
+    @Nested
+    @DisplayName("8. JWT Secret Entropy & Startup Verification Tests")
+    class JwtSecretValidationTests {
+
+        private AnnotationConfigApplicationContext startJwtContext(String secretValue) {
+            AnnotationConfigApplicationContext ctx = new AnnotationConfigApplicationContext();
+            if (secretValue != null) {
+                ctx.getEnvironment().getPropertySources().addFirst(
+                        new MapPropertySource("testJwtProps", Map.of("jwt.secret", secretValue))
+                );
+            }
+            ctx.registerBean(PropertySourcesPlaceholderConfigurer.class);
+            ctx.registerBean(ObjectMapper.class);
+            ctx.register(JwtUtil.class);
+            ctx.refresh();
+            return ctx;
+        }
+
+        @Test
+        @DisplayName("Aborts startup when jwt.secret is missing, fallback, short, or low-entropy")
+        void abortsStartupForInsecureJwtSecrets() {
+            List<String> insecureSecrets = new java.util.ArrayList<>();
+            insecureSecrets.add(null);
+            insecureSecrets.add("");
+            insecureSecrets.add("   ");
+            insecureSecrets.add("fallback-dev-sirbull-2026");
+            insecureSecrets.add("fallback-dev-sirbull-2026-extra-long-padding");
+            insecureSecrets.add("too-short-secret-key");
+            insecureSecrets.add("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+
+            for (String badSecret : insecureSecrets) {
+                assertThrows(BeanCreationException.class, () -> {
+                    try (AnnotationConfigApplicationContext ctx = startJwtContext(badSecret)) {
+                        ctx.getBean(JwtUtil.class);
+                    }
+                }, "Expected startup failure for insecure jwt.secret: " + badSecret);
+            }
+        }
+
+        @Test
+        @DisplayName("Starts cleanly and validates tokens when jwt.secret meets entropy requirements")
+        void startsAndSignsWithStrongJwtSecret() {
+            try (AnnotationConfigApplicationContext ctx = startJwtContext("sirbull-valid-high-entropy-secret-key-2026!")) {
+                JwtUtil util = ctx.getBean(JwtUtil.class);
+                String token = util.generateToken("admin", "Administrador");
+                assertTrue(util.validateToken(token));
+                assertEquals("admin", util.getUsername(token));
+                assertEquals("Administrador", util.getRole(token));
+            }
         }
     }
 }
