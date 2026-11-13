@@ -61,7 +61,10 @@ public class PagoService {
 
         Map<String, Object> cfg = configuracionService.obtenerConfigPago();
 
-        Double monto = (dto != null) ? dto.getMonto() : null;
+        Double monto = (!isClienteRole(currentRole) && dto != null) ? dto.getMonto() : null;
+        if (monto != null && monto <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "El monto debe ser mayor a cero");
+        }
         if (monto == null) {
             if ("Examen auxiliar".equalsIgnoreCase(dbCita.getTipo()) && dbCita.getExamenAuxiliar() != null) {
                 monto = dbCita.getExamenAuxiliar().getPrecio();
@@ -79,18 +82,7 @@ public class PagoService {
             }
         }
 
-        String metodo = (dto != null && dto.getMetodo() != null && !dto.getMetodo().isBlank())
-                ? dto.getMetodo().toUpperCase() : "YAPE";
-
-        @SuppressWarnings("unchecked")
-        List<?> metodosCfg = (List<?>) cfg.get("metodos");
-        boolean metodoValido = metodosCfg != null && metodosCfg.stream()
-                .anyMatch(m -> m != null && m.toString().equalsIgnoreCase(metodo));
-
-        if (!metodoValido) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "Método de pago no soportado: " + (dto != null ? dto.getMetodo() : ""));
-        }
+        String metodo = resolveValidatedMetodo(dto != null ? dto.getMetodo() : null, cfg, "YAPE");
 
         String tipoComprobante = (dto != null && dto.getTipoComprobante() != null && !dto.getTipoComprobante().isBlank())
                 ? dto.getTipoComprobante() : "Boleta";
@@ -124,6 +116,15 @@ public class PagoService {
                     || !dbPago.getCita().getMascota().getPropietario().getId().equals(cliente.getId())) {
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN, "No tienes permiso para procesar este pago");
             }
+        }
+
+        if ("COMPLETADO".equalsIgnoreCase(dbPago.getEstado())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "El pago ya se encuentra completado");
+        }
+
+        if (resultado != null && resultado.get("metodo") instanceof String metodoStr && !metodoStr.isBlank()) {
+            Map<String, Object> cfg = configuracionService.obtenerConfigPago();
+            dbPago.setMetodo(resolveValidatedMetodo(metodoStr, cfg, dbPago.getMetodo()));
         }
 
         boolean success = false;
@@ -221,5 +222,18 @@ public class PagoService {
         return pagoRepository.findByCitaIdInOrderByFechaDesc(citaIds).stream()
                 .map(pagoMapper::toDTO)
                 .toList();
+    }
+
+    private String resolveValidatedMetodo(String rawMetodo, Map<String, Object> cfg, String defaultMetodo) {
+        String metodo = (rawMetodo != null && !rawMetodo.isBlank()) ? rawMetodo.toUpperCase() : defaultMetodo;
+        @SuppressWarnings("unchecked")
+        List<?> metodosCfg = (List<?>) cfg.get("metodos");
+        boolean metodoValido = metodosCfg != null && metodosCfg.stream()
+                .anyMatch(m -> m != null && m.toString().equalsIgnoreCase(metodo));
+        if (!metodoValido) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Método de pago no soportado: " + (rawMetodo != null ? rawMetodo : ""));
+        }
+        return metodo;
     }
 }

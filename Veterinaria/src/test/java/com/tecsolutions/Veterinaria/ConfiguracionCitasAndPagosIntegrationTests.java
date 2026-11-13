@@ -979,5 +979,129 @@ public class ConfiguracionCitasAndPagosIntegrationTests {
             assertNotNull(unchangedCita);
             assertEquals(EstadoCita.PENDIENTE, unchangedCita.getEstado());
         }
+
+        @Test
+        @DisplayName("Cliente cannot override appointment fee via monto; tariff and exam price are authoritative")
+        void testClienteCannotOverridePagoMonto() throws Exception {
+            LocalDateTime t = LocalDateTime.now().plusDays(6).withHour(9).withMinute(0).withSecond(0).withNano(0);
+            Cita vacunaCita = citaRepository.save(new Cita(null, t, "Vacuna", "Vacunación", EstadoCita.PENDIENTE, null, mascota1, null, null, null));
+
+            PagoCreateDTO tamperedTariffReq = PagoCreateDTO.builder()
+                    .metodo("YAPE")
+                    .monto(0.01)
+                    .tipoComprobante("Boleta")
+                    .build();
+
+            mockMvc.perform(post("/api/citas/" + vacunaCita.getId() + "/pagos")
+                            .header("Authorization", "Bearer " + tokenFor(clienteUser1))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(tamperedTariffReq)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.monto", is(35.0)));
+
+            ExamenAuxiliar examen = examenAuxiliarRepository.save(new ExamenAuxiliar(null, "Ecografía abdominal", "Imagen", 85.0, "30 min", true));
+            Cita examenCita = citaRepository.save(new Cita(null, t.plusHours(1), "Control eco", "Examen auxiliar", EstadoCita.PENDIENTE, null, mascota1, null, examen, null));
+
+            PagoCreateDTO tamperedExamReq = PagoCreateDTO.builder()
+                    .metodo("PLIN")
+                    .monto(-25.0)
+                    .tipoComprobante("Boleta")
+                    .build();
+
+            mockMvc.perform(post("/api/citas/" + examenCita.getId() + "/pagos")
+                            .header("Authorization", "Bearer " + tokenFor(clienteUser1))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(tamperedExamReq)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.monto", is(85.0)));
+
+            // Staff custom positive amount remains allowed
+            PagoCreateDTO staffCustomReq = PagoCreateDTO.builder()
+                    .metodo("EFECTIVO")
+                    .monto(50.0)
+                    .tipoComprobante("Boleta")
+                    .build();
+
+            mockMvc.perform(post("/api/citas/" + vacunaCita.getId() + "/pagos")
+                            .header("Authorization", "Bearer " + tokenFor(adminUser))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(staffCustomReq)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.monto", is(50.0)));
+        }
+
+        @Test
+        @DisplayName("Processing an already COMPLETADO payment returns 400 without incrementing ComprobanteSeq")
+        void testProcesarPagoIdempotencyRejectsCompletedPayment() throws Exception {
+            LocalDateTime t = LocalDateTime.now().plusDays(7).withHour(11).withMinute(0).withSecond(0).withNano(0);
+            Cita cita = citaRepository.save(new Cita(null, t, "Consulta", "Consulta médica", EstadoCita.PENDIENTE, null, mascota1, null, null, null));
+
+            PagoCreateDTO pagoReq = PagoCreateDTO.builder()
+                    .metodo("YAPE")
+                    .tipoComprobante("Boleta")
+                    .build();
+
+            String createdStr = mockMvc.perform(post("/api/citas/" + cita.getId() + "/pagos")
+                            .header("Authorization", "Bearer " + tokenFor(clienteUser1))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(pagoReq)))
+                    .andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsString();
+
+            Long pagoId = objectMapper.readTree(createdStr).get("id").asLong();
+
+            // First confirmation succeeds and updates metodo if changed in modal
+            mockMvc.perform(post("/api/pagos/" + pagoId + "/procesar")
+                            .header("Authorization", "Bearer " + tokenFor(clienteUser1))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of("success", true, "metodo", "PLIN"))))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.estado", is("COMPLETADO")))
+                    .andExpect(jsonPath("$.metodo", is("PLIN")))
+                    .andExpect(jsonPath("$.serie", is("BA64")))
+                    .andExpect(jsonPath("$.numero", is("0000000001")));
+
+            // Second confirmation on COMPLETADO payment must fail with 400
+            mockMvc.perform(post("/api/pagos/" + pagoId + "/procesar")
+                            .header("Authorization", "Bearer " + tokenFor(clienteUser1))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of("success", true))))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.detail", containsString("El pago ya se encuentra completado")));
+
+            ComprobanteSeq seq = comprobanteSeqRepository.findBySerie("BA64").orElse(null);
+            assertNotNull(seq);
+            assertEquals(1, seq.getUltimoNumero());
+
+            Pago persisted = pagoRepository.findById(pagoId).orElse(null);
+            assertNotNull(persisted);
+            assertEquals("COMPLETADO", persisted.getEstado());
+            assertEquals("0000000001", persisted.getNumero());
+
+            // A FALLIDO payment can still be retried and completed
+            Cita citaRetry = citaRepository.save(new Cita(null, t.plusHours(1), "Control", "Control / Seguimiento", EstadoCita.PENDIENTE, null, mascota1, null, null, null));
+            String retryStr = mockMvc.perform(post("/api/citas/" + citaRetry.getId() + "/pagos")
+                            .header("Authorization", "Bearer " + tokenFor(clienteUser1))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(pagoReq)))
+                    .andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsString();
+            Long retryPagoId = objectMapper.readTree(retryStr).get("id").asLong();
+
+            mockMvc.perform(post("/api/pagos/" + retryPagoId + "/procesar")
+                            .header("Authorization", "Bearer " + tokenFor(clienteUser1))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of("success", false))))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.estado", is("FALLIDO")));
+
+            mockMvc.perform(post("/api/pagos/" + retryPagoId + "/procesar")
+                            .header("Authorization", "Bearer " + tokenFor(clienteUser1))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of("success", true))))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.estado", is("COMPLETADO")))
+                    .andExpect(jsonPath("$.numero", is("0000000002")));
+        }
     }
 }
