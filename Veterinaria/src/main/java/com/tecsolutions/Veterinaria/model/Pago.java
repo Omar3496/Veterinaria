@@ -10,7 +10,9 @@ import lombok.ToString;
 import java.time.LocalDateTime;
 
 @Entity
-@Table(name = "pagos")
+@Table(name = "pagos", uniqueConstraints = {
+    @UniqueConstraint(name = "uk_pagos_serie_numero", columnNames = {"serie", "numero"})
+})
 @Data
 @NoArgsConstructor
 @AllArgsConstructor

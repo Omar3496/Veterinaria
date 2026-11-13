@@ -22,8 +22,7 @@ public class PagoService {
     private final CitaRepository citaRepository;
     private final ClienteRepository clienteRepository;
     private final UsuarioRepository usuarioRepository;
-    private final ComprobanteSeqRepository comprobanteSeqRepository;
-    private final VentaRepository ventaRepository;
+    private final ComprobanteService comprobanteService;
     private final ConfiguracionService configuracionService;
     private final PagoMapper pagoMapper;
 
@@ -32,16 +31,14 @@ public class PagoService {
             CitaRepository citaRepository,
             ClienteRepository clienteRepository,
             UsuarioRepository usuarioRepository,
-            ComprobanteSeqRepository comprobanteSeqRepository,
-            VentaRepository ventaRepository,
+            ComprobanteService comprobanteService,
             ConfiguracionService configuracionService,
             PagoMapper pagoMapper) {
         this.pagoRepository = pagoRepository;
         this.citaRepository = citaRepository;
         this.clienteRepository = clienteRepository;
         this.usuarioRepository = usuarioRepository;
-        this.comprobanteSeqRepository = comprobanteSeqRepository;
-        this.ventaRepository = ventaRepository;
+        this.comprobanteService = comprobanteService;
         this.configuracionService = configuracionService;
         this.pagoMapper = pagoMapper;
     }
@@ -169,26 +166,7 @@ public class PagoService {
             }
 
             String serie = "Factura".equalsIgnoreCase(tipoComprobante) ? "FA64" : "BA64";
-            ComprobanteSeq fila = comprobanteSeqRepository.findBySerie(serie).orElse(null);
-            if (fila == null) {
-                int ultimo = 0;
-                for (Venta v : ventaRepository.findBySerie(serie)) {
-                    if (v.getNumero() != null && v.getNumero().matches("\\d+")) {
-                        ultimo = Math.max(ultimo, Integer.parseInt(v.getNumero()));
-                    }
-                }
-                for (Pago p : pagoRepository.findBySerie(serie)) {
-                    if (p.getNumero() != null && p.getNumero().matches("\\d+")) {
-                        ultimo = Math.max(ultimo, Integer.parseInt(p.getNumero()));
-                    }
-                }
-                fila = new ComprobanteSeq(null, serie, ultimo);
-                comprobanteSeqRepository.saveAndFlush(fila);
-            }
-
-            fila.setUltimoNumero(fila.getUltimoNumero() + 1);
-            comprobanteSeqRepository.save(fila);
-            String numero = String.format("%010d", fila.getUltimoNumero());
+            String numero = comprobanteService.siguienteNumero(serie);
 
             dbPago.setTipoComprobante(tipoComprobante);
             dbPago.setDocumentoFiscal(documentoFiscal);
