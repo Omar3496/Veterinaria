@@ -11,22 +11,43 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.Locale;
 import java.util.Map;
 
 @Component
 public class JwtUtil {
+
+    private static final int MIN_SECRET_BYTES = 32;
+    private static final int MIN_DISTINCT_CHARS = 8;
 
     private final String secretKey;
     private final long expirationMinutes;
     private final ObjectMapper objectMapper;
 
     public JwtUtil(
-            @Value("${jwt.secret:${SECRET_KEY:fallback-dev-sirbull-2026}}") String secretKey,
+            @Value("${jwt.secret:${SECRET_KEY:}}") String secretKey,
             @Value("${jwt.expiration-minutes:1440}") long expirationMinutes,
             ObjectMapper objectMapper) {
-        this.secretKey = (secretKey == null || secretKey.isBlank()) ? "fallback-dev-sirbull-2026" : secretKey;
+        validateSecretKey(secretKey);
+        this.secretKey = secretKey;
         this.expirationMinutes = expirationMinutes <= 0 ? 1440 : expirationMinutes;
         this.objectMapper = objectMapper;
+    }
+
+    private static void validateSecretKey(String secretKey) {
+        if (secretKey == null || secretKey.isBlank()) {
+            throw new IllegalStateException("JWT secret key (jwt.secret or SECRET_KEY) must be configured.");
+        }
+        String normalized = secretKey.trim().toLowerCase(Locale.ROOT);
+        if (normalized.contains("fallback") || normalized.equals("changeme") || normalized.equals("secret")) {
+            throw new IllegalStateException("Insecure fallback JWT secret key is not permitted.");
+        }
+        if (secretKey.getBytes(StandardCharsets.UTF_8).length < MIN_SECRET_BYTES) {
+            throw new IllegalStateException("JWT secret key must be at least 32 bytes (256 bits) for HmacSHA256.");
+        }
+        if (secretKey.chars().distinct().count() < MIN_DISTINCT_CHARS) {
+            throw new IllegalStateException("JWT secret key does not meet minimum entropy requirements.");
+        }
     }
 
     public String generateToken(String username, String role) {
