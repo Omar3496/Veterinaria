@@ -6,6 +6,7 @@ import com.tecsolutions.Veterinaria.mapper.NotaCreditoMapper;
 import com.tecsolutions.Veterinaria.mapper.VentaMapper;
 import com.tecsolutions.Veterinaria.model.*;
 import com.tecsolutions.Veterinaria.repository.*;
+import com.tecsolutions.Veterinaria.security.SecurityUtils;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
@@ -75,7 +76,8 @@ public class VentaService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Usuario no encontrado"));
 
         Cliente cliente = null;
-        if ("Cliente".equalsIgnoreCase(currentRole) || currentUser.getRol() == RolEnum.CLIENTE) {
+        boolean isCliente = SecurityUtils.isClienteRole(currentRole) || currentUser.getRol() == RolEnum.CLIENTE;
+        if (isCliente) {
             cliente = clienteRepository.findByUsuarioId(currentUser.getId())
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cliente no encontrado"));
             dto.setClienteId(cliente.getId());
@@ -179,8 +181,8 @@ public class VentaService {
             stockAlmacenRepository.save(stockDisp);
             productoRepository.save(prod);
 
-            double pu = det.getPrecioUnitario() != null ? det.getPrecioUnitario() : (prod.getPrecio() != null ? prod.getPrecio() : 0.0);
-            total += cantidad * pu;
+            double pu = resolveUnitPrice(prod, det, isCliente);
+            total += Math.round(cantidad * pu * 100.0) / 100.0;
         }
 
         total = Math.round(total * 100.0) / 100.0;
@@ -241,8 +243,8 @@ public class VentaService {
 
         for (DetalleVentaCreateDTO det : dto.getDetalles()) {
             Producto prod = productoRepository.findById(det.getProductoId()).orElseThrow();
-            double pu = det.getPrecioUnitario() != null ? det.getPrecioUnitario() : (prod.getPrecio() != null ? prod.getPrecio() : 0.0);
-            double subtotal = det.getCantidad() * pu;
+            double pu = resolveUnitPrice(prod, det, isCliente);
+            double subtotal = Math.round(det.getCantidad() * pu * 100.0) / 100.0;
 
             DetalleVenta dv = new DetalleVenta();
             dv.setVenta(venta);
@@ -381,7 +383,23 @@ public class VentaService {
         }
 
         String tipoDevolucion = "NOTA_CREDITO".equalsIgnoreCase(req.getTipo()) ? "NOTA_CREDITO" : "EXTORNO";
-        double monto = Math.round((req.getMonto() != null && req.getMonto() > 0 ? req.getMonto() : (venta.getTotal() != null ? venta.getTotal() : 0.0)) * 100.0) / 100.0;
+        double totalPagado = Math.round((venta.getTotal() != null ? venta.getTotal() : 0.0) * 100.0) / 100.0;
+        double monto;
+        if (req.getMonto() != null) {
+            if (!Double.isFinite(req.getMonto()) || req.getMonto() <= 0) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "El monto de devolución debe ser mayor a 0");
+            }
+            if (req.getMonto() > totalPagado) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "El monto de devolución no puede superar el total pagado de la venta (" + totalPagado + ")");
+            }
+            monto = Math.round(req.getMonto() * 100.0) / 100.0;
+            if (monto <= 0) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "El monto de devolución debe ser mayor a 0");
+            }
+        } else {
+            monto = totalPagado;
+        }
         Long notaId = null;
 
         if ("NOTA_CREDITO".equals(tipoDevolucion)) {
@@ -444,6 +462,19 @@ public class VentaService {
         return devolucionRepository.findAllByOrderByFechaDesc(pageable).stream()
                 .map(devolucionMapper::toDTO)
                 .toList();
+    }
+
+    private double resolveUnitPrice(Producto prod, DetalleVentaCreateDTO det, boolean isCliente) {
+        Double precio = isCliente
+                ? prod.getPrecio()
+                : (det.getPrecioUnitario() != null ? det.getPrecioUnitario() : prod.getPrecio());
+        if (precio == null || !Double.isFinite(precio) || precio <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    isCliente
+                            ? "El producto '" + prod.getNombre() + "' no tiene un precio válido"
+                            : "El precio unitario debe ser mayor a 0");
+        }
+        return precio;
     }
 
     private void revertirStockVenta(Venta venta, Usuario usuario, String tipo) {
