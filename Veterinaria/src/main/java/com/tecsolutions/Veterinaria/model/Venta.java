@@ -14,6 +14,8 @@ import java.util.List;
 @Entity
 @Table(name = "ventas", indexes = {
     @Index(name = "idx_ventas_codigo_recojo", columnList = "codigo_recojo")
+}, uniqueConstraints = {
+    @UniqueConstraint(name = "uk_ventas_serie_numero", columnNames = {"serie", "numero"})
 })
 @Data
 @NoArgsConstructor
