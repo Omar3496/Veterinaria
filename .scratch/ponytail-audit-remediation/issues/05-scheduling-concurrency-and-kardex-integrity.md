@@ -4,11 +4,11 @@
 
 **Blocked by:** None (can start immediately).
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Appointment scheduling and rescheduling validate that the requested timestamp is not in the past relative to the current system time, rejecting past dates with a `400 Bad Request` error.
-- [ ] Doctor appointment booking verifies overlapping schedule intervals and serializes reservation to prevent concurrent double-booking.
-- [ ] Administering a vaccine with an associated inventory product decrements stock and records an immutable `VACUNA` movement in the Kardex with the responsible veterinarian and patient reference.
-- [ ] Manual stock adjustments validate that the quantity is strictly greater than zero (`> 0`), rejecting negative numbers.
-- [ ] Client deletion inspects historical associations (pets, appointments, sales, consultations); if history exists, deletion is rejected with a `400 Bad Request` error to protect data integrity.
-- [ ] Automated integration tests verify that past dates are rejected, double-booking is prevented, vaccine Kardex movements are created, negative adjustments fail, and clients with history cannot be deleted.
+- [x] Appointment scheduling and rescheduling validate that the requested timestamp is not in the past relative to the current system time, rejecting past dates with a `400 Bad Request` error.
+- [x] Doctor appointment booking verifies overlapping schedule intervals and serializes reservation to prevent concurrent double-booking.
+- [x] Administering a vaccine with an associated inventory product decrements stock and records an immutable `VACUNA` movement in the Kardex with the responsible veterinarian and patient reference.
+- [x] Manual stock adjustments validate that the quantity is strictly greater than zero (`> 0`), rejecting negative numbers.
+- [x] Client deletion inspects historical associations (pets, appointments, sales, consultations); if history exists, deletion is rejected with a `400 Bad Request` error to protect data integrity.
+- [x] Automated integration tests verify that past dates are rejected, double-booking is prevented, vaccine Kardex movements are created, negative adjustments fail, and clients with history cannot be deleted.

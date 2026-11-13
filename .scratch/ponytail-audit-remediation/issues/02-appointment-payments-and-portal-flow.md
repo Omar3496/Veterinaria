@@ -4,11 +4,11 @@
 
 **Blocked by:** None (can start immediately).
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] When a `Cliente` user initiates an appointment payment, any client-submitted `monto` is discarded and the fee is authoritatively derived from the active payment tariff configuration or auxiliary exam price.
-- [ ] Processing a payment verifies the current payment record; if the payment is already in `COMPLETADO` status, subsequent requests are rejected with a `400 Bad Request` error.
-- [ ] The customer portal renders an interactive payment modal dialog when `showPaymentModal` is active, displaying the appointment summary, amount, payment method selector, QR/transfer details, and confirm action.
-- [ ] Customers can trigger the payment modal directly from the portal's appointment list for any appointment in `Pendiente` status.
-- [ ] Automated integration tests verify that clients cannot submit arbitrary fees and that confirming a completed payment a second time fails safely with `400 Bad Request`.
-- [ ] Frontend build and lint checks pass with zero errors.
+- [x] When a `Cliente` user initiates an appointment payment, any client-submitted `monto` is discarded and the fee is authoritatively derived from the active payment tariff configuration or auxiliary exam price.
+- [x] Processing a payment verifies the current payment record; if the payment is already in `COMPLETADO` status, subsequent requests are rejected with a `400 Bad Request` error.
+- [x] The customer portal renders an interactive payment modal dialog when `showPaymentModal` is active, displaying the appointment summary, amount, payment method selector, QR/transfer details, and confirm action.
+- [x] Customers can trigger the payment modal directly from the portal's appointment list for any appointment in `Pendiente` status.
+- [x] Automated integration tests verify that clients cannot submit arbitrary fees and that confirming a completed payment a second time fails safely with `400 Bad Request`.
+- [x] Frontend build and lint checks pass with zero errors.
