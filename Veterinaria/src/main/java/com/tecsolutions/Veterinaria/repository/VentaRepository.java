@@ -11,6 +11,7 @@ import java.util.List;
 public interface VentaRepository extends JpaRepository<Venta, Long> {
     List<Venta> findAllByOrderByFechaDesc(Pageable pageable);
     List<Venta> findByClienteIdOrderByFechaDesc(Long clienteId);
+    boolean existsByClienteId(Long clienteId);
     boolean existsByCodigoRecojo(String codigoRecojo);
     List<Venta> findBySerie(String serie);
 }

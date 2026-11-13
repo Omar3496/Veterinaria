@@ -23,6 +23,12 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.hamcrest.Matchers.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -569,6 +575,79 @@ public class ConfiguracionCitasAndPagosIntegrationTests {
                             "Sospecha renal".equals(o.getObservaciones()));
             assertTrue(created, "OrdenExamen should have been automatically created");
         }
+
+        @Test
+        @DisplayName("Scheduling appointment in the past is rejected with 400 Bad Request")
+        void testBookingPastDateRejected() throws Exception {
+            LocalDateTime pastDate = LocalDateTime.now().minusHours(2).withSecond(0).withNano(0);
+            CitaDTO pastBooking = CitaDTO.builder()
+                    .mascotaId(mascota1.getId())
+                    .veterinarioId(vetUser.getId())
+                    .fechaHora(pastDate)
+                    .motivo("Cita en el pasado")
+                    .build();
+
+            mockMvc.perform(post("/api/citas")
+                            .header("Authorization", "Bearer " + tokenFor(recepUser))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(pastBooking)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.detail", containsString("pasado")));
+        }
+
+        @Test
+        @DisplayName("Concurrent bookings for same doctor and overlapping slot allow only one success and reject others with 409")
+        void testConcurrentDoctorBookingPreventsDoubleBooking() throws Exception {
+            LocalDateTime slot = LocalDateTime.now().plusDays(6).withHour(11).withMinute(0).withSecond(0).withNano(0);
+            int threads = 6;
+            ExecutorService executor = Executors.newFixedThreadPool(threads);
+            CountDownLatch ready = new CountDownLatch(threads);
+            CountDownLatch start = new CountDownLatch(1);
+
+            List<Callable<Integer>> tasks = new java.util.ArrayList<>();
+            for (int i = 0; i < threads; i++) {
+                final int idx = i;
+                tasks.add(() -> {
+                    CitaDTO req = CitaDTO.builder()
+                            .mascotaId((idx % 2 == 0) ? mascota1.getId() : mascota2.getId())
+                            .veterinarioId(vetUser.getId())
+                            .fechaHora(slot.plusMinutes((idx % 3) * 10L)) // 11:00, 11:10, 11:20 (all overlap 30-min window)
+                            .motivo("Reserva concurrente " + idx)
+                            .build();
+                    String payload = objectMapper.writeValueAsString(req);
+                    String token = tokenFor(recepUser);
+
+                    ready.countDown();
+                    start.await(5, TimeUnit.SECONDS);
+
+                    return mockMvc.perform(post("/api/citas")
+                                    .header("Authorization", "Bearer " + token)
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content(payload))
+                            .andReturn()
+                            .getResponse()
+                            .getStatus();
+                });
+            }
+
+            List<Future<Integer>> futures = tasks.stream().map(executor::submit).toList();
+            assertTrue(ready.await(5, TimeUnit.SECONDS));
+            start.countDown();
+
+            List<Integer> statuses = new java.util.ArrayList<>();
+            for (Future<Integer> f : futures) {
+                statuses.add(f.get(15, TimeUnit.SECONDS));
+            }
+            executor.shutdown();
+            assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
+
+            long okCount = statuses.stream().filter(s -> s == 200).count();
+            long conflictCount = statuses.stream().filter(s -> s == 409).count();
+
+            assertEquals(1, okCount, "Expected exactly 1 successful booking, got statuses: " + statuses);
+            assertEquals(threads - 1, conflictCount, "Expected remaining bookings to return 409, got statuses: " + statuses);
+            assertEquals(1, citaRepository.count());
+        }
     }
 
     @Nested
@@ -621,6 +700,25 @@ public class ConfiguracionCitasAndPagosIntegrationTests {
                             .content(objectMapper.writeValueAsString(validReq)))
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.detail", containsString("No puedes reprogramar una cita cancelada")));
+        }
+
+        @Test
+        @DisplayName("Rescheduling appointment to a past date is rejected with 400 Bad Request")
+        void testReschedulePastDateRejected() throws Exception {
+            LocalDateTime futureSlot = LocalDateTime.now().plusDays(5).withHour(12).withMinute(0).withSecond(0).withNano(0);
+            Cita cita = citaRepository.save(new Cita(null, futureSlot, "Consulta", "Consulta médica", EstadoCita.PROGRAMADA, null, mascota1, vetUser, null, null));
+
+            ReprogramarCitaRequestDTO pastReq = ReprogramarCitaRequestDTO.builder()
+                    .fechaHora(LocalDateTime.now().minusHours(1).withSecond(0).withNano(0))
+                    .motivo("Mover al pasado")
+                    .build();
+
+            mockMvc.perform(put("/api/citas/" + cita.getId() + "/reprogramar")
+                            .header("Authorization", "Bearer " + tokenFor(clienteUser1))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(pastReq)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.detail", containsString("pasado")));
         }
 
         @Test

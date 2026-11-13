@@ -112,6 +112,9 @@ public class CitaService {
         if (dto.getFechaHora() == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "La fecha y hora de la cita es obligatoria");
         }
+        if (dto.getFechaHora().isBefore(LocalDateTime.now())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "No puedes agendar una cita en el pasado");
+        }
 
         Mascota mascota;
         if (isClienteRole(currentRole)) {
@@ -146,12 +149,18 @@ public class CitaService {
             }
         }
 
+        Usuario vet = null;
+        if (dto.getVeterinarioId() != null) {
+            vet = usuarioRepository.findByIdForUpdate(dto.getVeterinarioId())
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Veterinario no encontrado"));
+        }
+
         HorarioConfigDTO cfg = configuracionService.obtenerHorarios();
         int duracion = cfg.getDuracionMin();
         LocalDateTime minTime = dto.getFechaHora().minusMinutes(duracion - 1);
         LocalDateTime maxTime = dto.getFechaHora().plusMinutes(duracion);
 
-        List<Cita> conflictCandidates = citaRepository.findByFechaHoraBetweenAndEstadoNot(minTime, maxTime, EstadoCita.CANCELADA);
+        List<Cita> conflictCandidates = citaRepository.findLockedByFechaHoraBetweenAndEstadoNot(minTime, maxTime, EstadoCita.CANCELADA);
         boolean conflict = conflictCandidates.stream().anyMatch(c -> {
             if (c.getFechaHora().isEqual(maxTime)) {
                 return false;
@@ -175,9 +184,7 @@ public class CitaService {
         cita.setEstado(estadoInicial);
         cita.setMascota(mascota);
 
-        if (dto.getVeterinarioId() != null) {
-            Usuario vet = usuarioRepository.findById(dto.getVeterinarioId())
-                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Veterinario no encontrado"));
+        if (vet != null) {
             cita.setVeterinario(vet);
         }
 
@@ -265,13 +272,20 @@ public class CitaService {
         if (req.getFechaHora() == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "La fecha y hora de la cita es obligatoria");
         }
+        if (req.getFechaHora().isBefore(LocalDateTime.now())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "No puedes reprogramar una cita a una fecha u hora en el pasado");
+        }
+
+        if (dbCita.getVeterinario() != null) {
+            usuarioRepository.findByIdForUpdate(dbCita.getVeterinario().getId());
+        }
 
         HorarioConfigDTO cfg = configuracionService.obtenerHorarios();
         int duracion = cfg.getDuracionMin();
         LocalDateTime minTime = req.getFechaHora().minusMinutes(duracion - 1);
         LocalDateTime maxTime = req.getFechaHora().plusMinutes(duracion);
 
-        List<Cita> conflictCandidates = citaRepository.findByFechaHoraBetweenAndEstadoNot(minTime, maxTime, EstadoCita.CANCELADA);
+        List<Cita> conflictCandidates = citaRepository.findLockedByFechaHoraBetweenAndEstadoNot(minTime, maxTime, EstadoCita.CANCELADA);
         boolean conflict = conflictCandidates.stream()
                 .filter(c -> !c.getId().equals(id))
                 .anyMatch(c -> {

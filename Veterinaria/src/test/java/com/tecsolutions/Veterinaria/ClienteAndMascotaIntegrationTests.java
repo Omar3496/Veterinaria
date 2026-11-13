@@ -7,13 +7,17 @@ import com.tecsolutions.Veterinaria.model.Cliente;
 import com.tecsolutions.Veterinaria.model.Mascota;
 import com.tecsolutions.Veterinaria.model.RolEnum;
 import com.tecsolutions.Veterinaria.model.Usuario;
+import com.tecsolutions.Veterinaria.model.Venta;
+import com.tecsolutions.Veterinaria.model.VentaEstado;
 import com.tecsolutions.Veterinaria.repository.AuditoriaRepository;
 import com.tecsolutions.Veterinaria.repository.ClienteRepository;
 import com.tecsolutions.Veterinaria.repository.MascotaRepository;
 import com.tecsolutions.Veterinaria.repository.PasswordResetTokenRepository;
 import com.tecsolutions.Veterinaria.repository.UsuarioRepository;
+import com.tecsolutions.Veterinaria.repository.VentaRepository;
 import com.tecsolutions.Veterinaria.security.JwtUtil;
 import com.tecsolutions.Veterinaria.security.RateLimitingFilter;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -61,6 +65,9 @@ public class ClienteAndMascotaIntegrationTests {
     private AuditoriaRepository auditoriaRepository;
 
     @Autowired
+    private VentaRepository ventaRepository;
+
+    @Autowired
     private PasswordEncoder passwordEncoder;
 
     @Autowired
@@ -90,6 +97,7 @@ public class ClienteAndMascotaIntegrationTests {
                 .build();
 
         rateLimitingFilter.reset();
+        ventaRepository.deleteAll();
         mascotaRepository.deleteAll();
         passwordResetTokenRepository.deleteAll();
         auditoriaRepository.deleteAll();
@@ -140,6 +148,11 @@ public class ClienteAndMascotaIntegrationTests {
         mascota2.setActivo(true);
         mascota2.setPropietario(cliente2);
         mascota2 = mascotaRepository.save(mascota2);
+    }
+
+    @AfterEach
+    void tearDown() {
+        ventaRepository.deleteAll();
     }
 
     private String tokenFor(Usuario usuario) {
@@ -422,22 +435,63 @@ public class ClienteAndMascotaIntegrationTests {
     }
 
     @Nested
-    @DisplayName("3. Admin Client Deletion & Cascading Tests")
+    @DisplayName("3. Admin Client Deletion & History Guard Tests")
     class AdminDeleteClientTests {
 
         @Test
-        @DisplayName("Admin deletes client and cascades deletion to pets")
-        void testDeleteClientSuccessCascadingPets() throws Exception {
-            mockMvc.perform(delete("/api/clientes/" + cliente1.getId())
+        @DisplayName("Admin deletes client without history succeeds (200 OK)")
+        void testDeleteClientWithoutHistorySuccess() throws Exception {
+            Cliente sinHistorial = new Cliente();
+            sinHistorial.setDni("88888888");
+            sinHistorial.setNombre("Cliente Nuevo");
+            sinHistorial.setTelefono("988888888");
+            sinHistorial.setEmail("nuevo@sirbull.pe");
+            sinHistorial = clienteRepository.save(sinHistorial);
+
+            mockMvc.perform(delete("/api/clientes/" + sinHistorial.getId())
                             .header("Authorization", "Bearer " + tokenFor(adminUser)))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.detail").value("Cliente eliminado"));
 
-            assertFalse(clienteRepository.findById(cliente1.getId()).isPresent());
-            assertFalse(mascotaRepository.findById(mascota1.getId()).isPresent());
-            // cliente2 and mascota2 should still exist
-            assertTrue(clienteRepository.findById(cliente2.getId()).isPresent());
-            assertTrue(mascotaRepository.findById(mascota2.getId()).isPresent());
+            assertFalse(clienteRepository.findById(sinHistorial.getId()).isPresent());
+        }
+
+        @Test
+        @DisplayName("Admin deleting client with existing pets is rejected with 400 Bad Request")
+        void testDeleteClientWithPetsRejected() throws Exception {
+            mockMvc.perform(delete("/api/clientes/" + cliente1.getId())
+                            .header("Authorization", "Bearer " + tokenFor(adminUser)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.detail", containsString("historial")));
+
+            assertTrue(clienteRepository.findById(cliente1.getId()).isPresent());
+            assertTrue(mascotaRepository.findById(mascota1.getId()).isPresent());
+        }
+
+        @Test
+        @DisplayName("Admin deleting client with existing sales is rejected with 400 Bad Request")
+        void testDeleteClientWithSalesRejected() throws Exception {
+            Cliente conVenta = new Cliente();
+            conVenta.setDni("99998888");
+            conVenta.setNombre("Cliente Comprador");
+            conVenta.setTelefono("999988888");
+            conVenta.setEmail("comprador@sirbull.pe");
+            conVenta = clienteRepository.save(conVenta);
+
+            Venta venta = new Venta();
+            venta.setCliente(conVenta);
+            venta.setUsuario(recepUser);
+            venta.setTotal(50.0);
+            venta.setMetodoPago("EFECTIVO");
+            venta.setEstado(VentaEstado.ENTREGADA);
+            ventaRepository.save(venta);
+
+            mockMvc.perform(delete("/api/clientes/" + conVenta.getId())
+                            .header("Authorization", "Bearer " + tokenFor(adminUser)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.detail", containsString("historial")));
+
+            assertTrue(clienteRepository.findById(conVenta.getId()).isPresent());
         }
 
         @Test
