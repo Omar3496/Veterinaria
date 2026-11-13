@@ -25,9 +25,11 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.support.PropertySourcesPlaceholderConfigurer;
+import org.springframework.core.env.Environment;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.http.MediaType;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -226,6 +228,54 @@ public class AuthAndSecurityIntegrationTests {
                             .header("X-Forwarded-For", "192.168.1.50"))
                     .andExpect(status().isTooManyRequests())
                     .andExpect(jsonPath("$.detail").value(containsString("Demasiados intentos")));
+        }
+
+        @Test
+        @DisplayName("Rate limiting: rotating X-Forwarded-For headers does NOT bypass limit")
+        void rateLimitingIgnoresSpoofedXForwardedForHeaders() throws Exception {
+            for (int i = 1; i <= 5; i++) {
+                mockMvc.perform(post("/token")
+                                .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                                .param("username", "admin")
+                                .param("password", "wrongpassword")
+                                .header("X-Forwarded-For", "10.0.0." + i))
+                        .andExpect(status().isUnauthorized());
+            }
+
+            mockMvc.perform(post("/token")
+                            .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                            .param("username", "admin")
+                            .param("password", "wrongpassword")
+                            .header("X-Forwarded-For", "10.0.0.6"))
+                    .andExpect(status().isTooManyRequests())
+                    .andExpect(jsonPath("$.detail").value(containsString("Demasiados intentos")));
+        }
+
+        @Test
+        @DisplayName("Rate limiting: tracks distinct remoteAddr independently")
+        void rateLimitingTracksDistinctRemoteAddrIndependently() throws Exception {
+            for (int i = 0; i < 5; i++) {
+                mockMvc.perform(post("/token")
+                                .with(req -> { req.setRemoteAddr("198.51.100.10"); return req; })
+                                .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                                .param("username", "admin")
+                                .param("password", "wrongpassword"))
+                        .andExpect(status().isUnauthorized());
+            }
+
+            mockMvc.perform(post("/token")
+                            .with(req -> { req.setRemoteAddr("198.51.100.10"); return req; })
+                            .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                            .param("username", "admin")
+                            .param("password", "wrongpassword"))
+                    .andExpect(status().isTooManyRequests());
+
+            mockMvc.perform(post("/token")
+                            .with(req -> { req.setRemoteAddr("198.51.100.20"); return req; })
+                            .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                            .param("username", "admin")
+                            .param("password", "wrongpassword"))
+                    .andExpect(status().isUnauthorized());
         }
     }
 
@@ -818,6 +868,100 @@ public class AuthAndSecurityIntegrationTests {
                 assertEquals("admin", util.getUsername(token));
                 assertEquals("Administrador", util.getRole(token));
             }
+        }
+    }
+
+    @Nested
+    @DisplayName("9. H2 Console Security & Profile Configuration Tests")
+    class H2ConsoleSecurityTests {
+
+        @Test
+        @DisplayName("GET /h2-console/** requires authentication (401) and Administrador role (403 for non-admin)")
+        void h2ConsoleRequiresAdminRole() throws Exception {
+            mockMvc.perform(get("/h2-console/"))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.detail").value("Could not validate credentials"));
+
+            for (Usuario nonAdmin : List.of(clienteUser, vetUser, recepUser)) {
+                mockMvc.perform(get("/h2-console/")
+                                .header("Authorization", "Bearer " + tokenFor(nonAdmin)))
+                        .andExpect(status().isForbidden())
+                        .andExpect(jsonPath("$.detail").value("No tienes permisos suficientes para realizar esta acción"));
+            }
+
+            mockMvc.perform(get("/h2-console/")
+                            .header("Authorization", "Bearer " + tokenFor(adminUser)))
+                    .andExpect(status().is(not(anyOf(is(401), is(403)))));
+        }
+    }
+
+    @Nested
+    @ActiveProfiles("prod")
+    @DisplayName("9b. H2 Console Disabled in Prod Profile")
+    class H2ConsoleProdProfileTests {
+
+        @Autowired
+        private Environment environment;
+
+        @Test
+        @DisplayName("Prod profile disables H2 console")
+        void prodProfileDisablesH2Console() {
+            assertEquals("false", environment.getProperty("spring.h2.console.enabled"));
+        }
+    }
+
+    @Nested
+    @ActiveProfiles("dev")
+    @DisplayName("9c. H2 Console Enabled in Dev Profile")
+    class H2ConsoleDevProfileTests {
+
+        @Autowired
+        private Environment environment;
+
+        @Test
+        @DisplayName("Dev profile enables H2 console at /h2-console")
+        void devProfileEnablesH2Console() {
+            assertEquals("true", environment.getProperty("spring.h2.console.enabled"));
+            assertEquals("/h2-console", environment.getProperty("spring.h2.console.path"));
+        }
+    }
+
+    @Nested
+    @TestPropertySource(properties = "security.rate-limit.trusted-proxies=10.10.0.1")
+    @DisplayName("10. Trusted Proxy Rate Limiting Tests")
+    class TrustedProxyRateLimitingTests {
+
+        @Test
+        @DisplayName("Honors X-Forwarded-For only from configured trusted proxy and prevents client-prepended spoofing")
+        void honorsXForwardedForFromTrustedProxy() throws Exception {
+            for (int i = 0; i < 5; i++) {
+                // Client prepends fake IPs, trusted proxy appends real client IP 203.0.113.5
+                mockMvc.perform(post("/token")
+                                .with(req -> { req.setRemoteAddr("10.10.0.1"); return req; })
+                                .header("X-Forwarded-For", "192.0.2." + i + ", 203.0.113.5")
+                                .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                                .param("username", "admin")
+                                .param("password", "wrongpassword"))
+                        .andExpect(status().isUnauthorized());
+            }
+
+            // 6th attempt from same real client 203.0.113.5 behind trusted proxy -> 429 even with spoofed prefix
+            mockMvc.perform(post("/token")
+                            .with(req -> { req.setRemoteAddr("10.10.0.1"); return req; })
+                            .header("X-Forwarded-For", "192.0.2.99, 203.0.113.5")
+                            .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                            .param("username", "admin")
+                            .param("password", "wrongpassword"))
+                    .andExpect(status().isTooManyRequests());
+
+            // Different real client behind same trusted proxy -> allowed (401 bad password)
+            mockMvc.perform(post("/token")
+                            .with(req -> { req.setRemoteAddr("10.10.0.1"); return req; })
+                            .header("X-Forwarded-For", "203.0.113.99")
+                            .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                            .param("username", "admin")
+                            .param("password", "wrongpassword"))
+                    .andExpect(status().isUnauthorized());
         }
     }
 }

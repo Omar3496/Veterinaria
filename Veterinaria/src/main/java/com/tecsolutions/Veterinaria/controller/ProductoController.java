@@ -89,4 +89,10 @@ public class ProductoController {
     public ResponseEntity<Map<String, String>> eliminarProducto(@PathVariable Long id) {
         return ResponseEntity.ok(productoService.eliminarProducto(id));
     }
+
+    @PostMapping("/auto-clasificar")
+    @PreAuthorize("hasAnyRole('Administrador', 'ADMIN')")
+    public ResponseEntity<Map<String, Object>> autoClasificar() {
+        return ResponseEntity.ok(productoService.autoClasificarProductos());
+    }
 }
