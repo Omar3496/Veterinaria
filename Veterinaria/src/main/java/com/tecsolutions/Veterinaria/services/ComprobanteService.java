@@ -57,7 +57,7 @@ public class ComprobanteService {
     }
 
     private String allocateNext(String serie) {
-        ComprobanteSeq seq = comprobanteSeqRepository.findWithLockBySerie(serie)
+        ComprobanteSeq seq = comprobanteSeqRepository.findBySerieForUpdate(serie)
                 .orElseGet(() -> {
                     int ultimo = maxExistingNumero(serie);
                     ComprobanteSeq nuevo = new ComprobanteSeq(null, serie, ultimo);

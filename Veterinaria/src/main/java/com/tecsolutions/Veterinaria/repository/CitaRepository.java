@@ -23,7 +23,7 @@ public interface CitaRepository extends JpaRepository<Cita, Long> {
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT c FROM Cita c WHERE c.fechaHora BETWEEN :inicio AND :fin AND c.estado <> :estado")
-    List<Cita> findLockedByFechaHoraBetweenAndEstadoNot(
+    List<Cita> findByFechaHoraBetweenAndEstadoNotForUpdate(
             @Param("inicio") LocalDateTime inicio,
             @Param("fin") LocalDateTime fin,
             @Param("estado") EstadoCita estado);

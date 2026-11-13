@@ -54,7 +54,7 @@ const formatDateTime = (value) => {
 const citaBadgeStatus = (estado) => {
   switch (estado) {
     case 'Pendiente': return 'pendiente';
-    case 'Programada': return 'Programada';
+    case 'Programada': return 'programada';
     case 'Completada': return 'completado';
     case 'Cancelada': return 'cancelado';
     default: return 'pendiente';
