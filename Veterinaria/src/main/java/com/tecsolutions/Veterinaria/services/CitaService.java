@@ -6,6 +6,7 @@ import com.tecsolutions.Veterinaria.model.*;
 import com.tecsolutions.Veterinaria.repository.*;
 import static com.tecsolutions.Veterinaria.security.SecurityUtils.isClienteRole;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -210,9 +211,8 @@ public class CitaService {
 
     @Transactional(readOnly = true)
     public List<CitaDTO> listarCitas(int skip, int limit) {
-        return citaRepository.findAll().stream()
-                .skip(Math.max(0, skip))
-                .limit(limit > 0 ? limit : 100)
+        Pageable pageable = OffsetPageRequest.of(skip, limit, Sort.by("id").ascending());
+        return citaRepository.findAll(pageable).getContent().stream()
                 .map(citaMapper::toDTO)
                 .toList();
     }
@@ -242,9 +242,8 @@ public class CitaService {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "No existe un perfil de cliente asociado a este usuario");
         }
 
-        return citaRepository.findByMascotaPropietarioIdOrderByFechaHoraDesc(cliente.getId(), Pageable.unpaged()).stream()
-                .skip(Math.max(0, skip))
-                .limit(limit > 0 ? limit : 100)
+        Pageable pageable = OffsetPageRequest.of(skip, limit);
+        return citaRepository.findByMascotaPropietarioIdOrderByFechaHoraDesc(cliente.getId(), pageable).stream()
                 .map(citaMapper::toConMascotaDTO)
                 .toList();
     }

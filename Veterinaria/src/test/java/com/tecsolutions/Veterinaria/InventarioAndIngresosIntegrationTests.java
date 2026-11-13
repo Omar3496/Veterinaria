@@ -371,6 +371,66 @@ public class InventarioAndIngresosIntegrationTests {
                     .andExpect(jsonPath("$[0].nombre").value("Shampoo Hipoalergénico"))
                     .andExpect(jsonPath("$[0].precio").value(35.5));
         }
+
+        @Test
+        @DisplayName("GET /api/productos and GET /api/proveedores paginate via SQL LIMIT/OFFSET with arbitrary skip and limit")
+        void publicCatalogAndProveedoresPagination() throws Exception {
+            for (int i = 1; i <= 5; i++) {
+                Producto p = new Producto();
+                p.setSku("2026010" + i);
+                p.setNombre("Producto " + i);
+                p.setPrecio(10.0 * i);
+                p.setStock(10);
+                productoRepository.save(p);
+            }
+
+            // Non-multiple skip=1, limit=2
+            mockMvc.perform(get("/api/productos")
+                            .param("skip", "1")
+                            .param("limit", "2"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$", hasSize(2)))
+                    .andExpect(jsonPath("$[0].sku").value("20260102"))
+                    .andExpect(jsonPath("$[1].sku").value("20260103"));
+
+            // Tail slice skip=3, limit=2
+            mockMvc.perform(get("/api/productos")
+                            .param("skip", "3")
+                            .param("limit", "2"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$", hasSize(2)))
+                    .andExpect(jsonPath("$[0].sku").value("20260104"))
+                    .andExpect(jsonPath("$[1].sku").value("20260105"));
+
+            // Negative skip clamped to 0 instead of throwing 500
+            mockMvc.perform(get("/api/productos")
+                            .param("skip", "-1")
+                            .param("limit", "2"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$", hasSize(2)))
+                    .andExpect(jsonPath("$[0].sku").value("20260101"));
+
+            // Proveedores pagination
+            for (int i = 1; i <= 3; i++) {
+                proveedorRepository.save(new Proveedor(null, "2010000000" + i, "Proveedor " + i, "Contacto", "999", "Lima", "p" + i + "@test.pe", "SOL", null, null));
+            }
+            String recepToken = tokenFor(recepUser);
+            mockMvc.perform(get("/api/proveedores")
+                            .header("Authorization", "Bearer " + recepToken)
+                            .param("skip", "1")
+                            .param("limit", "1"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$", hasSize(1)))
+                    .andExpect(jsonPath("$[0].razon_social").value("Proveedor 2"));
+
+            mockMvc.perform(get("/api/proveedores")
+                            .header("Authorization", "Bearer " + recepToken)
+                            .param("skip", "-1")
+                            .param("limit", "2"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$", hasSize(2)))
+                    .andExpect(jsonPath("$[0].razon_social").value("Proveedor 1"));
+        }
     }
 
     @Nested

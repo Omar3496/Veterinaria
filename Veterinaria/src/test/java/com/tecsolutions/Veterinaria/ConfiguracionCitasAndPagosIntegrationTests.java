@@ -722,6 +722,36 @@ public class ConfiguracionCitasAndPagosIntegrationTests {
         }
 
         @Test
+        @DisplayName("GET /api/citas and GET /api/citas/mias paginate with arbitrary skip and limit")
+        void testListCitasAndCitasMiasPagination() throws Exception {
+            LocalDateTime base = LocalDateTime.now().plusDays(10).withHour(9).withMinute(0).withSecond(0).withNano(0);
+            for (int i = 0; i < 4; i++) {
+                citaRepository.save(new Cita(null, base.plusHours(i), "Cita " + (i + 1), "Consulta médica", EstadoCita.PROGRAMADA, null, mascota1, vetUser, null, null));
+            }
+            citaRepository.save(new Cita(null, base.plusHours(5), "Cita Otra", "Consulta médica", EstadoCita.PROGRAMADA, null, mascota2, vetUser, null, null));
+
+            // Staff listing all 5 citas: skip=1, limit=2 -> Cita 2, Cita 3
+            mockMvc.perform(get("/api/citas")
+                            .header("Authorization", "Bearer " + tokenFor(adminUser))
+                            .param("skip", "1")
+                            .param("limit", "2"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$", hasSize(2)))
+                    .andExpect(jsonPath("$[0].motivo", is("Cita 2")))
+                    .andExpect(jsonPath("$[1].motivo", is("Cita 3")));
+
+            // Cliente1 listing own 4 citas ordered by fechaHora DESC: skip=1, limit=2 -> Cita 3, Cita 2
+            mockMvc.perform(get("/api/citas/mias")
+                            .header("Authorization", "Bearer " + tokenFor(clienteUser1))
+                            .param("skip", "1")
+                            .param("limit", "2"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$", hasSize(2)))
+                    .andExpect(jsonPath("$[0].motivo", is("Cita 3")))
+                    .andExpect(jsonPath("$[1].motivo", is("Cita 2")));
+        }
+
+        @Test
         @DisplayName("Cliente cancels own appointment with motivo; Staff updates status requiring motivo for Cancelada")
         void testCancellationAndStatusUpdates() throws Exception {
             LocalDateTime t = LocalDateTime.now().plusDays(6).withHour(10).withMinute(0).withSecond(0).withNano(0);

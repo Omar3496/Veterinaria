@@ -14,6 +14,7 @@ import com.tecsolutions.Veterinaria.repository.CategoriaRepository;
 import com.tecsolutions.Veterinaria.repository.FamiliaRepository;
 import com.tecsolutions.Veterinaria.repository.MarcaRepository;
 import com.tecsolutions.Veterinaria.repository.MovimientoStockRepository;
+import com.tecsolutions.Veterinaria.repository.OffsetPageRequest;
 import com.tecsolutions.Veterinaria.repository.ProductoRepository;
 import com.tecsolutions.Veterinaria.repository.ProveedorRepository;
 import com.tecsolutions.Veterinaria.repository.StockAlmacenRepository;
@@ -90,11 +91,10 @@ public class ProductoService {
         return resultado.map(productoMapper::toDTO);
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public List<ProductoDTO> listarProductos(int skip, int limit) {
-        return productoRepository.findAll().stream()
-                .skip(skip)
-                .limit(limit)
+        Pageable pageable = OffsetPageRequest.of(skip, limit, Sort.by("id").ascending());
+        return productoRepository.findAll(pageable).getContent().stream()
                 .map(p -> {
                     asegurarStockAlmacen(p);
                     return productoMapper.toDTO(p);
