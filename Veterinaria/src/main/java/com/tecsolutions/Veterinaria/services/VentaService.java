@@ -36,7 +36,7 @@ public class VentaService {
     private final StockAlmacenRepository stockAlmacenRepository;
     private final NotaCreditoRepository notaCreditoRepository;
     private final DevolucionRepository devolucionRepository;
-    private final ComprobanteSeqRepository comprobanteSeqRepository;
+    private final ComprobanteService comprobanteService;
     private final ProductoService productoService;
     private final VentaMapper ventaMapper;
     private final DevolucionMapper devolucionMapper;
@@ -51,7 +51,7 @@ public class VentaService {
             StockAlmacenRepository stockAlmacenRepository,
             NotaCreditoRepository notaCreditoRepository,
             DevolucionRepository devolucionRepository,
-            ComprobanteSeqRepository comprobanteSeqRepository,
+            ComprobanteService comprobanteService,
             ProductoService productoService,
             VentaMapper ventaMapper,
             DevolucionMapper devolucionMapper,
@@ -64,7 +64,7 @@ public class VentaService {
         this.stockAlmacenRepository = stockAlmacenRepository;
         this.notaCreditoRepository = notaCreditoRepository;
         this.devolucionRepository = devolucionRepository;
-        this.comprobanteSeqRepository = comprobanteSeqRepository;
+        this.comprobanteService = comprobanteService;
         this.productoService = productoService;
         this.ventaMapper = ventaMapper;
         this.devolucionMapper = devolucionMapper;
@@ -203,26 +203,7 @@ public class VentaService {
         // Generate pickup code and correlative receipt
         String codigoRecojo = generarCodigoRecojo();
         String serie = "Factura".equals(tipoComp) ? "FA64" : "BA64";
-
-        ComprobanteSeq seq = comprobanteSeqRepository.findBySerie(serie)
-                .orElseGet(() -> {
-                    int ultimo = 0;
-                    List<Venta> ventasPorSerie = ventaRepository.findBySerie(serie);
-                    for (Venta v : ventasPorSerie) {
-                        if (v.getNumero() != null && v.getNumero().matches("\\d+")) {
-                            try {
-                                ultimo = Math.max(ultimo, Integer.parseInt(v.getNumero()));
-                            } catch (NumberFormatException ignored) {
-                            }
-                        }
-                    }
-                    ComprobanteSeq nuevo = new ComprobanteSeq(null, serie, ultimo);
-                    return comprobanteSeqRepository.saveAndFlush(nuevo);
-                });
-
-        seq.setUltimoNumero(seq.getUltimoNumero() + 1);
-        comprobanteSeqRepository.save(seq);
-        String numero = String.format("%010d", seq.getUltimoNumero());
+        String numero = comprobanteService.siguienteNumero(serie);
 
         Venta venta = new Venta();
         venta.setCliente(cliente);
