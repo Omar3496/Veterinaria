@@ -13,4 +13,5 @@ public interface ConsultaRepository extends JpaRepository<Consulta, Long> {
     List<Consulta> findByMascotaIdOrderByFechaDesc(Long mascotaId);
     List<Consulta> findByMascotaIdIn(Collection<Long> mascotaIds);
     Optional<Consulta> findFirstByCitaId(Long citaId);
+    boolean existsByMascotaPropietarioId(Long clienteId);
 }

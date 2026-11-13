@@ -239,6 +239,9 @@ public class ProductoService {
     }
 
     public ProductoDTO actualizarStock(Long id, int cantidad, String operacion, Usuario usuario) {
+        if (cantidad <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "La cantidad debe ser mayor a 0");
+        }
         Producto dbProducto = productoRepository.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Producto no encontrado"));
 

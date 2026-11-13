@@ -488,6 +488,40 @@ public class InventarioAndIngresosIntegrationTests {
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.detail").value("Stock insuficiente"));
         }
+
+        @Test
+        @DisplayName("PUT /api/productos/{id}/stock rejects negative or zero cantidad with 400 Bad Request")
+        void rejectNegativeAndZeroStockAdjustments() throws Exception {
+            String adminToken = tokenFor(adminUser);
+
+            Producto p = new Producto();
+            p.setSku("20260051");
+            p.setNombre("Jeringa 5ml");
+            p.setPrecio(2.0);
+            p.setStock(10);
+            p.setEstadoAlmacen(EstadoAlmacen.DISPONIBLE);
+            p = productoRepository.save(p);
+            stockAlmacenRepository.save(new StockAlmacen(null, p, "Disponible", 10));
+
+            mockMvc.perform(put("/api/productos/" + p.getId() + "/stock?cantidad=-5&operacion=sumar")
+                            .header("Authorization", "Bearer " + adminToken))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.detail").value("La cantidad debe ser mayor a 0"));
+
+            mockMvc.perform(put("/api/productos/" + p.getId() + "/stock?cantidad=-3&operacion=restar")
+                            .header("Authorization", "Bearer " + adminToken))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.detail").value("La cantidad debe ser mayor a 0"));
+
+            mockMvc.perform(put("/api/productos/" + p.getId() + "/stock?cantidad=0&operacion=sumar")
+                            .header("Authorization", "Bearer " + adminToken))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.detail").value("La cantidad debe ser mayor a 0"));
+
+            Producto unchanged = productoRepository.findById(p.getId()).orElseThrow();
+            assertEquals(10, unchanged.getStock());
+            assertEquals(0, movimientoStockRepository.count());
+        }
     }
 
     @Nested

@@ -13,6 +13,7 @@ import java.util.Optional;
 @Repository
 public interface MascotaRepository extends JpaRepository<Mascota, Long> {
     List<Mascota> findByPropietarioId(Long clienteId);
+    boolean existsByPropietarioId(Long clienteId);
     List<Mascota> findByPropietarioUsuarioId(Long usuarioId, Pageable pageable);
     Optional<Mascota> findByIdAndPropietarioId(Long id, Long clienteId);
 
