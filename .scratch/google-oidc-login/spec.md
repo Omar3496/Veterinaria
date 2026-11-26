@@ -1,6 +1,6 @@
 # Google OIDC Login & Post-Google Cliente Onboarding
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 ## Problem Statement
 
