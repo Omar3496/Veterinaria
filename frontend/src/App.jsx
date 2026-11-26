@@ -15,6 +15,7 @@ import Usuarios from './pages/Usuarios'
 import ExamenesAuxiliares from './pages/ExamenesAuxiliares'
 import Landing from './pages/Landing'
 import PortalCliente from './pages/PortalCliente'
+import CompletarPerfil from './pages/CompletarPerfil'
 import OAuth2Callback from './pages/OAuth2Callback'
 import ResetPassword from './pages/ResetPassword'
 import BlogList from './pages/BlogList'
@@ -160,6 +161,12 @@ function AnimatedRoutes() {
           <RoleGate allowedRoles={['Cliente']}>
             <PageTransition><PortalCliente /></PageTransition>
           </RoleGate>
+        </ProtectedRoute>
+      } />
+
+      <Route path="/completar-perfil" element={
+        <ProtectedRoute>
+          <PageTransition><CompletarPerfil /></PageTransition>
         </ProtectedRoute>
       } />
 

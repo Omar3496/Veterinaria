@@ -33,6 +33,15 @@ public class ClienteController {
         return ResponseEntity.ok(clienteService.obtenerClienteActual(username));
     }
 
+    @PostMapping("/me")
+    @PreAuthorize("hasRole('Cliente')")
+    public ResponseEntity<ClienteDTO> completarPerfilCliente(
+            @RequestBody ClienteDTO dto,
+            Authentication authentication) {
+        String username = SecurityUtils.extractUsername(authentication);
+        return ResponseEntity.ok(clienteService.completarPerfilCliente(username, dto));
+    }
+
     @PutMapping("/me/foto")
     @PreAuthorize("hasRole('Cliente')")
     public ResponseEntity<ClienteDTO> actualizarFotoClienteActual(

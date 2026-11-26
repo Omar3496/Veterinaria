@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useToast } from '../components/ui/ToastProvider';
 import { TableSkeleton } from '../components/ui/Skeleton';
 import { useAuthStore } from '../store/authStore';
@@ -863,10 +863,12 @@ export default function PortalCliente() {
   const [selectedMetodo, setSelectedMetodo] = useState(null);
   const [processingPago, setProcessingPago] = useState(false);
 
+  const navigate = useNavigate();
+
   const fetchAll = useCallback(async () => {
     try {
-      const [meRes, mascotasRes, citasRes, recRes, comprasRes, ordenesRes] = await Promise.all([
-        api.get('/api/clientes/me'),
+      const meRes = await api.get('/api/clientes/me');
+      const [mascotasRes, citasRes, recRes, comprasRes, ordenesRes] = await Promise.all([
         api.get('/api/mascotas'),
         api.get('/api/citas/mias'),
         api.get('/api/recordatorios'),
@@ -880,12 +882,16 @@ export default function PortalCliente() {
       setCompras(comprasRes.data);
       setOrdenesMedicas(ordenesRes.data || { recetas: [], examenes: [], referencias: [] });
     } catch (err) {
+      if (err.response?.status === 404) {
+        navigate('/completar-perfil', { replace: true });
+        return;
+      }
       console.error('Error fetching data', err);
       toast.error('Error al cargar los datos. Por favor intenta de nuevo.');
     } finally {
       setLoading(false);
     }
-  }, [toast]);
+  }, [toast, navigate]);
 
   useEffect(() => {
     fetchAll();

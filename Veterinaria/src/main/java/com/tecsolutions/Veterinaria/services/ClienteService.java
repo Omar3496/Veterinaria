@@ -152,4 +152,47 @@ public class ClienteService {
         Cliente guardado = clienteRepository.save(cliente);
         return clienteMapper.toDTO(guardado);
     }
+
+    public ClienteDTO completarPerfilCliente(String currentUsername, ClienteDTO dto) {
+        Usuario usuario = usuarioRepository.findByUsername(currentUsername)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Usuario no encontrado"
+                ));
+
+        if (clienteRepository.findByUsuarioId(usuario.getId()).isPresent()) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "El usuario ya tiene un perfil de cliente registrado"
+            );
+        }
+
+        String nombre = dto.getNombre() != null ? dto.getNombre().trim() : "";
+        String dni = dto.getDni() != null ? dto.getDni().trim() : "";
+        String telefono = dto.getTelefono() != null ? dto.getTelefono().trim() : "";
+
+        if (nombre.isEmpty() || dni.isEmpty() || telefono.isEmpty()) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Nombre, DNI y teléfono son obligatorios"
+            );
+        }
+
+        if (clienteRepository.findByDni(dni).isPresent() || clienteRepository.findByTelefono(telefono).isPresent()) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "DNI o Teléfono ya registrado"
+            );
+        }
+
+        Cliente cliente = new Cliente();
+        cliente.setNombre(nombre);
+        cliente.setDni(dni);
+        cliente.setTelefono(telefono);
+        cliente.setEmail(usuario.getEmail());
+        cliente.setUsuario(usuario);
+
+        Cliente guardado = clienteRepository.save(cliente);
+        return clienteMapper.toDTO(guardado);
+    }
 }

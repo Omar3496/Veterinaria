@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
+import api from '../api/axiosConfig'
 import { useAuthStore } from '../store/authStore'
 
 export default function OAuth2Callback() {
@@ -21,7 +22,18 @@ export default function OAuth2Callback() {
     const role = useAuthStore.getState().role
 
     if (role === 'Cliente') {
-      navigate('/portal', { replace: true })
+      api.get('/api/clientes/me')
+        .then(() => {
+          navigate('/portal', { replace: true })
+        })
+        .catch((err) => {
+          if (err.response?.status === 404) {
+            navigate('/completar-perfil', { replace: true })
+          } else {
+            useAuthStore.getState().logout()
+            navigate('/login?oauth_error=' + encodeURIComponent('Error al verificar el perfil del cliente'), { replace: true })
+          }
+        })
     } else if (role) {
       navigate('/dashboard', { replace: true })
     } else {

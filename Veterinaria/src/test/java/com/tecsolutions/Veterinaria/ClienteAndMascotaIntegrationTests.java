@@ -419,6 +419,138 @@ public class ClienteAndMascotaIntegrationTests {
             Cliente updated = clienteRepository.findById(cliente1.getId()).orElseThrow();
             assertEquals("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAUA", updated.getFotoUrl());
         }
+
+        @Test
+        @DisplayName("Authenticated client without profile creates and links profile via POST /api/clientes/me")
+        void testCompleteClientProfileMeSuccess() throws Exception {
+            Usuario newGoogleCliente = usuarioRepository.save(
+                    new Usuario(null, "google_new", null, RolEnum.CLIENTE, true, "nuevo.google@sirbull.pe")
+            );
+
+            String payload = """
+                    {
+                        "nombre": "Lucia Torres",
+                        "dni": "76543210",
+                        "telefono": "987654321"
+                    }
+                    """;
+
+            mockMvc.perform(post("/api/clientes/me")
+                            .header("Authorization", "Bearer " + tokenFor(newGoogleCliente))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(payload))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.nombre").value("Lucia Torres"))
+                    .andExpect(jsonPath("$.dni").value("76543210"))
+                    .andExpect(jsonPath("$.telefono").value("987654321"))
+                    .andExpect(jsonPath("$.email").value("nuevo.google@sirbull.pe"))
+                    .andExpect(jsonPath("$.usuario_id").value(newGoogleCliente.getId()));
+
+            Cliente saved = clienteRepository.findByUsuarioId(newGoogleCliente.getId()).orElseThrow();
+            assertEquals("Lucia Torres", saved.getNombre());
+            assertEquals("nuevo.google@sirbull.pe", saved.getEmail());
+        }
+
+        @Test
+        @DisplayName("POST /api/clientes/me rejects missing required fields with 400")
+        void testCompleteClientProfileMeMissingFields() throws Exception {
+            Usuario orphanCliente = usuarioRepository.save(
+                    new Usuario(null, "orphan_missing", null, RolEnum.CLIENTE, true, "orphan.missing@sirbull.pe")
+            );
+
+            String payload = """
+                    {
+                        "nombre": "   ",
+                        "dni": "76543210",
+                        "telefono": ""
+                    }
+                    """;
+
+            mockMvc.perform(post("/api/clientes/me")
+                            .header("Authorization", "Bearer " + tokenFor(orphanCliente))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(payload))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.detail").isNotEmpty());
+        }
+
+        @Test
+        @DisplayName("POST /api/clientes/me rejects duplicate dni or telefono with 400")
+        void testCompleteClientProfileMeDuplicateDniOrTelefono() throws Exception {
+            Usuario orphanCliente = usuarioRepository.save(
+                    new Usuario(null, "orphan_dup", null, RolEnum.CLIENTE, true, "orphan.dup@sirbull.pe")
+            );
+
+            String dupDniPayload = """
+                    {
+                        "nombre": "Intruso",
+                        "dni": "11111111",
+                        "telefono": "999888777"
+                    }
+                    """;
+
+            mockMvc.perform(post("/api/clientes/me")
+                            .header("Authorization", "Bearer " + tokenFor(orphanCliente))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(dupDniPayload))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.detail").value("DNI o Teléfono ya registrado"));
+
+            String dupTelPayload = """
+                    {
+                        "nombre": "Intruso",
+                        "dni": "88887777",
+                        "telefono": "911111111"
+                    }
+                    """;
+
+            mockMvc.perform(post("/api/clientes/me")
+                            .header("Authorization", "Bearer " + tokenFor(orphanCliente))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(dupTelPayload))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.detail").value("DNI o Teléfono ya registrado"));
+
+            assertTrue(clienteRepository.findByUsuarioId(orphanCliente.getId()).isEmpty());
+        }
+
+        @Test
+        @DisplayName("POST /api/clientes/me rejects user who already has a linked Cliente with 409")
+        void testCompleteClientProfileMeConflict() throws Exception {
+            String payload = """
+                    {
+                        "nombre": "Carlos Duplicado",
+                        "dni": "99990000",
+                        "telefono": "999000111"
+                    }
+                    """;
+
+            mockMvc.perform(post("/api/clientes/me")
+                            .header("Authorization", "Bearer " + tokenFor(clienteUser1))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(payload))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.detail").isNotEmpty());
+        }
+
+        @Test
+        @DisplayName("Staff cannot call POST /api/clientes/me (403 Forbidden)")
+        void testCompleteClientProfileMeForbiddenForStaff() throws Exception {
+            String payload = """
+                    {
+                        "nombre": "Admin Attempt",
+                        "dni": "55556666",
+                        "telefono": "955556666"
+                    }
+                    """;
+
+            mockMvc.perform(post("/api/clientes/me")
+                            .header("Authorization", "Bearer " + tokenFor(adminUser))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(payload))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.detail").value("No tienes permisos suficientes para realizar esta acción"));
+        }
     }
 
     @Nested
