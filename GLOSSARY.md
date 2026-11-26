@@ -7,11 +7,11 @@ Integrated veterinary clinic management, multi-warehouse inventory, POS billing,
 ### Identity & Access
 
 **Usuario**:
-A system account with credentials (`username`, `hashed_password`) and a single role (`RolEnum`: `Administrador`, `Veterinario`, `Recepcionista`, `Cliente`) governing RBAC permissions.
+A system account identified by a unique `username` and optional unique `email`, authenticated via local credentials (`hashed_password`, optional for Google OIDC accounts) or Google OIDC, with a single role (`RolEnum`: `Administrador`, `Veterinario`, `Recepcionista`, `Cliente`) governing RBAC permissions.
 _Avoid_: Account, Staff, Veterinario (as a separate entity)
 
 **Cliente**:
-A pet owner and store buyer identified by a unique fiscal/identity document (`dni`) and phone (`telefono`), optionally linked to a `Usuario` with role `Cliente` for portal access.
+A pet owner and store buyer identified by a unique fiscal/identity document (`dni`) and phone (`telefono`), optionally linked to a `Usuario` with role `Cliente` for portal access (either at registration, by auto-linking an existing walk-in `Cliente` on verified Google email, or via post-login profile completion).
 _Avoid_: Propietario, Owner, Buyer
 
 **Mascota**:
