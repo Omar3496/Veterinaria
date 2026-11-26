@@ -2,6 +2,8 @@ package com.tecsolutions.Veterinaria.security;
 
 import java.io.IOException;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.security.core.Authentication;
@@ -17,6 +19,8 @@ import jakarta.servlet.http.HttpServletResponse;
 
 @Component
 public class GoogleOauth2SuccessHandler implements AuthenticationSuccessHandler {
+
+    private static final Logger log = LoggerFactory.getLogger(GoogleOauth2SuccessHandler.class);
 
     private final AuthService authService;
     private final String frontendUrl;
@@ -46,6 +50,9 @@ public class GoogleOauth2SuccessHandler implements AuthenticationSuccessHandler 
         } catch (ResponseStatusException ex) {
             String message = ex.getReason() != null ? ex.getReason() : "Error al iniciar sesión con Google";
             GoogleOauth2FailureHandler.redirectWithError(response, frontendUrl, message);
+        } catch (RuntimeException ex) {
+            log.error("Error inesperado al completar inicio de sesión con Google", ex);
+            GoogleOauth2FailureHandler.redirectWithError(response, frontendUrl, "Error al iniciar sesión con Google");
         }
     }
 }

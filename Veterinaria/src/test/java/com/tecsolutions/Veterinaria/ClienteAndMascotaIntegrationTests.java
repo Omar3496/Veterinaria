@@ -426,6 +426,11 @@ public class ClienteAndMascotaIntegrationTests {
             Usuario newGoogleCliente = usuarioRepository.save(
                     new Usuario(null, "google_new", null, RolEnum.CLIENTE, true, "nuevo.google@sirbull.pe")
             );
+            String token = tokenFor(newGoogleCliente);
+
+            mockMvc.perform(get("/api/clientes/me")
+                            .header("Authorization", "Bearer " + token))
+                    .andExpect(status().isNotFound());
 
             String payload = """
                     {
@@ -436,7 +441,7 @@ public class ClienteAndMascotaIntegrationTests {
                     """;
 
             mockMvc.perform(post("/api/clientes/me")
-                            .header("Authorization", "Bearer " + tokenFor(newGoogleCliente))
+                            .header("Authorization", "Bearer " + token)
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(payload))
                     .andExpect(status().isOk())
@@ -445,6 +450,13 @@ public class ClienteAndMascotaIntegrationTests {
                     .andExpect(jsonPath("$.telefono").value("987654321"))
                     .andExpect(jsonPath("$.email").value("nuevo.google@sirbull.pe"))
                     .andExpect(jsonPath("$.usuario_id").value(newGoogleCliente.getId()));
+
+            mockMvc.perform(get("/api/clientes/me")
+                            .header("Authorization", "Bearer " + token))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.nombre").value("Lucia Torres"))
+                    .andExpect(jsonPath("$.dni").value("76543210"))
+                    .andExpect(jsonPath("$.email").value("nuevo.google@sirbull.pe"));
 
             Cliente saved = clienteRepository.findByUsuarioId(newGoogleCliente.getId()).orElseThrow();
             assertEquals("Lucia Torres", saved.getNombre());

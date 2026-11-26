@@ -45,6 +45,7 @@ public class AuthService {
     private final JwtUtil jwtUtil;
     private final AuditoriaService auditoriaService;
     private final TransactionTemplate transactionTemplate;
+    private final UsuarioService usuarioService;
     private final SecureRandom secureRandom = new SecureRandom();
 
     public AuthService(
@@ -54,7 +55,8 @@ public class AuthService {
             PasswordEncoder passwordEncoder,
             JwtUtil jwtUtil,
             AuditoriaService auditoriaService,
-            TransactionTemplate transactionTemplate) {
+            TransactionTemplate transactionTemplate,
+            UsuarioService usuarioService) {
         this.usuarioRepository = usuarioRepository;
         this.clienteRepository = clienteRepository;
         this.passwordResetTokenRepository = passwordResetTokenRepository;
@@ -62,6 +64,7 @@ public class AuthService {
         this.jwtUtil = jwtUtil;
         this.auditoriaService = auditoriaService;
         this.transactionTemplate = transactionTemplate;
+        this.usuarioService = usuarioService;
     }
 
     public TokenDTO login(String usernameOrEmail, String password) {
@@ -153,6 +156,8 @@ public class AuthService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "El usuario ya existe");
         }
 
+        String normalizedEmail = usuarioService.normalizeAndEnsureUniqueEmail(req.getEmail(), null);
+
         if (clienteRepository.existsByDniOrTelefono(req.getDni(), req.getTelefono())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "DNI o Teléfono ya registrado");
         }
@@ -162,14 +167,14 @@ public class AuthService {
         nuevoUsuario.setHashedPassword(passwordEncoder.encode(req.getPassword()));
         nuevoUsuario.setRol(RolEnum.CLIENTE);
         nuevoUsuario.setIsActive(true);
-        nuevoUsuario.setEmail(req.getEmail());
+        nuevoUsuario.setEmail(normalizedEmail);
         nuevoUsuario = usuarioRepository.save(nuevoUsuario);
 
         Cliente nuevoCliente = new Cliente();
         nuevoCliente.setDni(req.getDni());
         nuevoCliente.setNombre(req.getNombre());
         nuevoCliente.setTelefono(req.getTelefono());
-        nuevoCliente.setEmail(req.getEmail());
+        nuevoCliente.setEmail(normalizedEmail);
         nuevoCliente.setUsuario(nuevoUsuario);
         clienteRepository.save(nuevoCliente);
 

@@ -11,6 +11,8 @@ export default function CompletarPerfil() {
   const logout = useAuthStore((state) => state.logout)
 
   const [checking, setChecking] = useState(true)
+  const [checkError, setCheckError] = useState('')
+  const [retryTick, setRetryTick] = useState(0)
   const [nombre, setNombre] = useState('')
   const [dni, setDni] = useState('')
   const [telefono, setTelefono] = useState('')
@@ -24,6 +26,8 @@ export default function CompletarPerfil() {
     }
 
     let cancelled = false
+    setChecking(true)
+    setCheckError('')
     api.get('/api/clientes/me')
       .then(() => {
         if (!cancelled) {
@@ -32,12 +36,13 @@ export default function CompletarPerfil() {
       })
       .catch((err) => {
         if (cancelled) return
-        if (err.response?.status === 404) {
-          setChecking(false)
-        } else if (err.response?.status === 401) {
+        if (err.response?.status === 401) {
           logout()
           navigate('/login', { replace: true })
+        } else if (err.response?.status === 404) {
+          setChecking(false)
         } else {
+          setCheckError(err.response?.data?.detail || 'No se pudo verificar tu perfil. Intenta nuevamente.')
           setChecking(false)
         }
       })
@@ -45,7 +50,7 @@ export default function CompletarPerfil() {
     return () => {
       cancelled = true
     }
-  }, [role, navigate, logout])
+  }, [role, navigate, logout, retryTick])
 
   const handleSubmit = async (e) => {
     e.preventDefault()
@@ -68,6 +73,35 @@ export default function CompletarPerfil() {
         <div className="text-center space-y-3">
           <div className="animate-spin rounded-full h-8 w-8 border-2 border-[#047857] border-b-transparent mx-auto"></div>
           <p className="text-sm font-medium text-slate-600">Verificando perfil...</p>
+        </div>
+      </div>
+    )
+  }
+
+  if (checkError) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex flex-col justify-center items-center px-4 py-10">
+        <div className="w-full max-w-md bg-white rounded-2xl shadow-xl border border-slate-100 p-8 text-center space-y-4">
+          <p className="text-sm font-medium text-red-600">{checkError}</p>
+          <div className="flex gap-3 justify-center">
+            <button
+              type="button"
+              onClick={() => setRetryTick((t) => t + 1)}
+              className="px-4 py-2 rounded-xl bg-[#047857] text-white text-sm font-bold hover:bg-[#065F46] transition-colors"
+            >
+              Reintentar
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                logout()
+                navigate('/login', { replace: true })
+              }}
+              className="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 text-sm font-bold hover:bg-slate-50 transition-colors"
+            >
+              Cerrar sesión
+            </button>
+          </div>
         </div>
       </div>
     )

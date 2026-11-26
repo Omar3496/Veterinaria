@@ -24,16 +24,19 @@ public class ClienteService {
     private final UsuarioRepository usuarioRepository;
     private final ClienteMapper clienteMapper;
     private final PasswordEncoder passwordEncoder;
+    private final UsuarioService usuarioService;
 
     public ClienteService(
             ClienteRepository clienteRepository,
             UsuarioRepository usuarioRepository,
             ClienteMapper clienteMapper,
-            PasswordEncoder passwordEncoder) {
+            PasswordEncoder passwordEncoder,
+            UsuarioService usuarioService) {
         this.clienteRepository = clienteRepository;
         this.usuarioRepository = usuarioRepository;
         this.clienteMapper = clienteMapper;
         this.passwordEncoder = passwordEncoder;
+        this.usuarioService = usuarioService;
     }
 
     @Transactional(readOnly = true)
@@ -66,6 +69,7 @@ public class ClienteService {
             );
         }
 
+        String normalizedEmail;
         if (hasUsername) {
             if (usuarioRepository.existsByUsername(dto.getUsername())) {
                 throw new ResponseStatusException(
@@ -73,6 +77,9 @@ public class ClienteService {
                         "El usuario ya existe"
                 );
             }
+            normalizedEmail = usuarioService.normalizeAndEnsureUniqueEmail(dto.getEmail(), null);
+        } else {
+            normalizedEmail = UsuarioService.normalizeEmail(dto.getEmail());
         }
 
         validarDniYTelefonoUnicos(dto.getDni(), dto.getTelefono(), "El DNI o Teléfono ya está registrado");
@@ -84,11 +91,12 @@ public class ClienteService {
             nuevoUsuario.setHashedPassword(passwordEncoder.encode(dto.getPassword()));
             nuevoUsuario.setRol(RolEnum.CLIENTE);
             nuevoUsuario.setIsActive(true);
-            nuevoUsuario.setEmail(dto.getEmail());
+            nuevoUsuario.setEmail(normalizedEmail);
             nuevoUsuario = usuarioRepository.save(nuevoUsuario);
         }
 
         Cliente cliente = clienteMapper.toEntity(dto);
+        cliente.setEmail(normalizedEmail);
         if (nuevoUsuario != null) {
             cliente.setUsuario(nuevoUsuario);
         }

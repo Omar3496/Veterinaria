@@ -14,6 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 @Service
@@ -56,12 +57,14 @@ public class UsuarioService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "El nombre de usuario ya existe");
         }
 
+        String normalizedEmail = normalizeAndEnsureUniqueEmail(dto.getEmail(), null);
+
         Usuario usuario = new Usuario();
         usuario.setUsername(dto.getUsername());
         usuario.setHashedPassword(passwordEncoder.encode(dto.getPassword()));
         usuario.setRol(rol != null ? rol : RolEnum.RECEPCIONISTA);
         usuario.setIsActive(true);
-        usuario.setEmail(dto.getEmail());
+        usuario.setEmail(normalizedEmail);
 
         Usuario guardado = usuarioRepository.save(usuario);
         return usuarioMapper.toDTO(guardado);
@@ -99,11 +102,27 @@ public class UsuarioService {
         }
 
         if (dto.getEmail() != null) {
-            usuario.setEmail(dto.getEmail());
+            usuario.setEmail(normalizeAndEnsureUniqueEmail(dto.getEmail(), usuario.getEmail()));
         }
 
         Usuario actualizado = usuarioRepository.save(usuario);
         return usuarioMapper.toDTO(actualizado);
+    }
+
+    public static String normalizeEmail(String rawEmail) {
+        return rawEmail != null && !rawEmail.isBlank()
+                ? rawEmail.trim().toLowerCase(Locale.ROOT)
+                : null;
+    }
+
+    public String normalizeAndEnsureUniqueEmail(String rawEmail, String currentEmail) {
+        String normalizedEmail = normalizeEmail(rawEmail);
+        if (normalizedEmail != null
+                && !normalizedEmail.equalsIgnoreCase(currentEmail)
+                && usuarioRepository.existsByEmailIgnoreCase(normalizedEmail)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "El correo ya está registrado");
+        }
+        return normalizedEmail;
     }
 
     public Map<String, String> eliminarUsuario(Long id, Usuario currentUser) {

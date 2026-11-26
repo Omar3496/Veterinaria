@@ -867,7 +867,16 @@ export default function PortalCliente() {
 
   const fetchAll = useCallback(async () => {
     try {
-      const meRes = await api.get('/api/clientes/me');
+      let meRes;
+      try {
+        meRes = await api.get('/api/clientes/me');
+      } catch (meErr) {
+        if (meErr.response?.status === 404) {
+          navigate('/completar-perfil', { replace: true });
+          return;
+        }
+        throw meErr;
+      }
       const [mascotasRes, citasRes, recRes, comprasRes, ordenesRes] = await Promise.all([
         api.get('/api/mascotas'),
         api.get('/api/citas/mias'),
@@ -882,10 +891,6 @@ export default function PortalCliente() {
       setCompras(comprasRes.data);
       setOrdenesMedicas(ordenesRes.data || { recetas: [], examenes: [], referencias: [] });
     } catch (err) {
-      if (err.response?.status === 404) {
-        navigate('/completar-perfil', { replace: true });
-        return;
-      }
       console.error('Error fetching data', err);
       toast.error('Error al cargar los datos. Por favor intenta de nuevo.');
     } finally {

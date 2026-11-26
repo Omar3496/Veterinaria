@@ -37,6 +37,7 @@ import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoderFactory;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 import org.springframework.web.util.UriComponentsBuilder;
@@ -176,10 +177,7 @@ public class GoogleOidcLoginIntegrationTests {
 
         AuthStart start = initiateGoogleAuth();
 
-        MvcResult callbackResult = mockMvc.perform(get("/login/oauth2/code/google")
-                        .param("code", "mock-auth-code")
-                        .param("state", start.state())
-                        .cookie(start.cookie()))
+        MvcResult callbackResult = performCallback(start)
                 .andExpect(status().is3xxRedirection())
                 .andExpect(header().string(HttpHeaders.LOCATION, startsWith("http://localhost:5173/oauth2/callback#token=")))
                 .andReturn();
@@ -208,10 +206,7 @@ public class GoogleOidcLoginIntegrationTests {
 
         AuthStart start = initiateGoogleAuth();
 
-        MvcResult callbackResult = mockMvc.perform(get("/login/oauth2/code/google")
-                        .param("code", "mock-auth-code")
-                        .param("state", start.state())
-                        .cookie(start.cookie()))
+        MvcResult callbackResult = performCallback(start)
                 .andExpect(status().is3xxRedirection())
                 .andExpect(header().string(HttpHeaders.LOCATION,
                         "http://localhost:5173/login?oauth_error=" + encode("Usuario inactivo")))
@@ -228,10 +223,7 @@ public class GoogleOidcLoginIntegrationTests {
 
         AuthStart start = initiateGoogleAuth();
 
-        MvcResult callbackResult = mockMvc.perform(get("/login/oauth2/code/google")
-                        .param("code", "mock-auth-code")
-                        .param("state", start.state())
-                        .cookie(start.cookie()))
+        MvcResult callbackResult = performCallback(start)
                 .andExpect(status().is3xxRedirection())
                 .andExpect(header().string(HttpHeaders.LOCATION,
                         "http://localhost:5173/login?oauth_error=" + encode("Correo de Google no verificado")))
@@ -255,6 +247,60 @@ public class GoogleOidcLoginIntegrationTests {
                 .andReturn();
 
         assertCookieCleared(callbackResult);
+    }
+
+    @Test
+    void tamperedAuthRequestCookieIsRejectedWithoutError() throws Exception {
+        AuthStart start = initiateGoogleAuth();
+        Cookie tampered = new Cookie(
+                HttpCookieOAuth2AuthorizationRequestRepository.OAUTH2_AUTH_REQUEST_COOKIE_NAME,
+                start.cookie().getValue() + "tampered"
+        );
+
+        MvcResult callbackResult = mockMvc.perform(get("/login/oauth2/code/google")
+                        .param("code", "mock-auth-code")
+                        .param("state", start.state())
+                        .cookie(tampered))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(header().string(HttpHeaders.LOCATION,
+                        containsString("http://localhost:5173/login?oauth_error=")))
+                .andReturn();
+
+        assertCookieCleared(callbackResult);
+    }
+
+    @Test
+    void registroClienteRejectsDuplicateEmailCaseInsensitivelyAndNormalizesStoredEmail() throws Exception {
+        mockMvc.perform(post("/api/registro-cliente")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "username": "dupemail1",
+                                  "password": "Password123!",
+                                  "nombre": "Dup One",
+                                  "dni": "44556677",
+                                  "telefono": "911222333",
+                                  "email": "VET@sirbull.pe"
+                                }
+                                """))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(post("/api/registro-cliente")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "username": "normuser",
+                                  "password": "Password123!",
+                                  "nombre": "Norm User",
+                                  "dni": "55667788",
+                                  "telefono": "922333444",
+                                  "email": "  Norm.User@Example.COM "
+                                }
+                                """))
+                .andExpect(status().isOk());
+
+        Usuario saved = usuarioRepository.findByUsername("normuser").orElseThrow();
+        assertEquals("norm.user@example.com", saved.getEmail());
     }
 
     @Test
@@ -282,10 +328,7 @@ public class GoogleOidcLoginIntegrationTests {
 
         AuthStart start = initiateGoogleAuth();
 
-        MvcResult callbackResult = mockMvc.perform(get("/login/oauth2/code/google")
-                        .param("code", "mock-auth-code")
-                        .param("state", start.state())
-                        .cookie(start.cookie()))
+        MvcResult callbackResult = performCallback(start)
                 .andExpect(status().is3xxRedirection())
                 .andExpect(header().string(HttpHeaders.LOCATION, startsWith("http://localhost:5173/oauth2/callback#token=")))
                 .andReturn();
@@ -320,13 +363,9 @@ public class GoogleOidcLoginIntegrationTests {
 
         AuthStart start = initiateGoogleAuth();
 
-        MvcResult callbackResult = mockMvc.perform(get("/login/oauth2/code/google")
-                        .param("code", "mock-auth-code")
-                        .param("state", start.state())
-                        .cookie(start.cookie()))
+        performCallback(start)
                 .andExpect(status().is3xxRedirection())
-                .andExpect(header().string(HttpHeaders.LOCATION, startsWith("http://localhost:5173/oauth2/callback#token=")))
-                .andReturn();
+                .andExpect(header().string(HttpHeaders.LOCATION, startsWith("http://localhost:5173/oauth2/callback#token=")));
 
         Usuario provisioned = usuarioRepository.findByEmailIgnoreCase("maria@gmail.com").orElseThrow();
         assertEquals("maria1", provisioned.getUsername());
@@ -349,10 +388,7 @@ public class GoogleOidcLoginIntegrationTests {
 
         AuthStart start = initiateGoogleAuth();
 
-        mockMvc.perform(get("/login/oauth2/code/google")
-                        .param("code", "mock-auth-code")
-                        .param("state", start.state())
-                        .cookie(start.cookie()))
+        performCallback(start)
                 .andExpect(status().is3xxRedirection())
                 .andExpect(header().string(HttpHeaders.LOCATION, startsWith("http://localhost:5173/oauth2/callback#token=")));
 
@@ -379,10 +415,7 @@ public class GoogleOidcLoginIntegrationTests {
 
         AuthStart start = initiateGoogleAuth();
 
-        mockMvc.perform(get("/login/oauth2/code/google")
-                        .param("code", "mock-auth-code")
-                        .param("state", start.state())
-                        .cookie(start.cookie()))
+        performCallback(start)
                 .andExpect(status().is3xxRedirection())
                 .andExpect(header().string(HttpHeaders.LOCATION, startsWith("http://localhost:5173/oauth2/callback#token=")));
 
@@ -390,6 +423,13 @@ public class GoogleOidcLoginIntegrationTests {
         assertNotEquals(owner.getId(), provisioned.getId());
         Cliente reloaded = clienteRepository.findById(linked.getId()).orElseThrow();
         assertEquals(owner.getId(), reloaded.getUsuario().getId());
+    }
+
+    private ResultActions performCallback(AuthStart start) throws Exception {
+        return mockMvc.perform(get("/login/oauth2/code/google")
+                .param("code", "mock-auth-code")
+                .param("state", start.state())
+                .cookie(start.cookie()));
     }
 
     private AuthStart initiateGoogleAuth() throws Exception {
