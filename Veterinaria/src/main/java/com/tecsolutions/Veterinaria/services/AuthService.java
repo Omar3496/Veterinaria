@@ -61,7 +61,9 @@ public class AuthService {
         }
 
         Usuario user = buscarUsuarioPorIdentificador(usernameOrEmail);
-        if (user == null || !Boolean.TRUE.equals(user.getIsActive()) || !passwordEncoder.matches(password, user.getHashedPassword())) {
+        if (user == null || !Boolean.TRUE.equals(user.getIsActive())
+                || user.getHashedPassword() == null
+                || !passwordEncoder.matches(password, user.getHashedPassword())) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Incorrect username or password");
         }
 

@@ -3,6 +3,7 @@ package com.tecsolutions.Veterinaria.security;
 import java.io.IOException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.core.Authentication;
@@ -10,6 +11,9 @@ import org.springframework.security.oauth2.core.user.OAuth2User;
 import org.springframework.security.web.authentication.AuthenticationSuccessHandler;
 import org.springframework.stereotype.Component;
 
+import com.tecsolutions.Veterinaria.model.RolEnum;
+import com.tecsolutions.Veterinaria.model.Usuario;
+import com.tecsolutions.Veterinaria.repository.ClienteRepository;
 import com.tecsolutions.Veterinaria.repository.UsuarioRepository;
 import com.tecsolutions.Veterinaria.services.AuditoriaService;
 
@@ -20,16 +24,19 @@ import jakarta.servlet.http.HttpServletResponse;
 public class GoogleOauth2SuccessHandler implements AuthenticationSuccessHandler {
 
     private final UsuarioRepository usuarioRepository;
+    private final ClienteRepository clienteRepository;
     private final JwtUtil jwtUtil;
     private final AuditoriaService auditoriaService;
     private final String frontendUrl;
 
     public GoogleOauth2SuccessHandler(
             UsuarioRepository usuarioRepository,
+            ClienteRepository clienteRepository,
             JwtUtil jwtUtil,
             AuditoriaService auditoriaService,
             @Value("${app.frontend-url:http://localhost:5173}") String frontendUrl) {
         this.usuarioRepository = usuarioRepository;
+        this.clienteRepository = clienteRepository;
         this.jwtUtil = jwtUtil;
         this.auditoriaService = auditoriaService;
         this.frontendUrl = frontendUrl.replaceAll("/+$", "");
@@ -47,13 +54,10 @@ public class GoogleOauth2SuccessHandler implements AuthenticationSuccessHandler 
             return;
         }
 
-        var usuarioOptional = usuarioRepository.findByEmailIgnoreCase(email);
-        if (usuarioOptional.isEmpty()) {
-            redirectWithError(response, "Usuario no encontrado. Solicita al administrador que registre tu correo");
-            return;
-        }
+        String normalizedEmail = email.trim().toLowerCase(Locale.ROOT);
+        Usuario usuario = usuarioRepository.findByEmailIgnoreCase(normalizedEmail)
+                .orElseGet(() -> provisionGoogleClienteUsuario(normalizedEmail));
 
-        var usuario = usuarioOptional.get();
         if (!Boolean.TRUE.equals(usuario.getIsActive())) {
             redirectWithError(response, "Usuario inactivo");
             return;
@@ -67,6 +71,36 @@ public class GoogleOauth2SuccessHandler implements AuthenticationSuccessHandler 
         }
 
         response.sendRedirect(frontendUrl + "/oauth2/callback#token=" + token);
+    }
+
+    private Usuario provisionGoogleClienteUsuario(String normalizedEmail) {
+        String username = generateUniqueUsername(normalizedEmail);
+        Usuario nuevoUsuario = new Usuario(null, username, null, RolEnum.CLIENTE, true, normalizedEmail);
+        Usuario saved = usuarioRepository.save(nuevoUsuario);
+
+        clienteRepository.findFirstByEmailIgnoreCaseAndUsuarioIsNull(normalizedEmail)
+                .ifPresent(cliente -> {
+                    cliente.setUsuario(saved);
+                    clienteRepository.save(cliente);
+                });
+
+        return saved;
+    }
+
+    private String generateUniqueUsername(String normalizedEmail) {
+        int atIndex = normalizedEmail.indexOf('@');
+        String localPart = atIndex > 0 ? normalizedEmail.substring(0, atIndex) : normalizedEmail;
+        String base = localPart.replaceAll("[^a-z0-9._-]", "");
+        if (base.isEmpty()) {
+            base = "user";
+        }
+
+        String candidate = base;
+        int suffix = 1;
+        while (usuarioRepository.existsByUsername(candidate)) {
+            candidate = base + suffix++;
+        }
+        return candidate;
     }
 
     private void redirectWithError(HttpServletResponse response, String message) throws IOException {

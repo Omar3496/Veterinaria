@@ -1,6 +1,7 @@
 package com.tecsolutions.Veterinaria;
 
 import com.tecsolutions.Veterinaria.model.Auditoria;
+import com.tecsolutions.Veterinaria.model.Cliente;
 import com.tecsolutions.Veterinaria.model.RolEnum;
 import com.tecsolutions.Veterinaria.model.Usuario;
 import com.tecsolutions.Veterinaria.repository.AuditoriaRepository;
@@ -20,6 +21,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.client.endpoint.OAuth2AccessTokenResponseClient;
 import org.springframework.security.oauth2.client.endpoint.OAuth2AuthorizationCodeGrantRequest;
@@ -51,6 +53,7 @@ import static org.hamcrest.Matchers.startsWith;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -252,6 +255,141 @@ public class GoogleOidcLoginIntegrationTests {
                 .andReturn();
 
         assertCookieCleared(callbackResult);
+    }
+
+    @Test
+    void passwordlessGoogleUserCannotLoginWithLocalTokenEndpoint() throws Exception {
+        usuarioRepository.save(new Usuario(null, "googleuser", null,
+                RolEnum.CLIENTE, true, "googleuser@sirbull.pe"));
+
+        mockMvc.perform(post("/token")
+                        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("username", "googleuser")
+                        .param("password", ""))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(post("/token")
+                        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("username", "googleuser@sirbull.pe")
+                        .param("password", "anything"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void newVerifiedGoogleUserAutoProvisionsClienteUsuarioAndLogsIn() throws Exception {
+        stubEmail = "New.User+1@gmail.com";
+        stubEmailVerified = true;
+
+        AuthStart start = initiateGoogleAuth();
+
+        MvcResult callbackResult = mockMvc.perform(get("/login/oauth2/code/google")
+                        .param("code", "mock-auth-code")
+                        .param("state", start.state())
+                        .cookie(start.cookie()))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(header().string(HttpHeaders.LOCATION, startsWith("http://localhost:5173/oauth2/callback#token=")))
+                .andReturn();
+
+        String location = callbackResult.getResponse().getHeader(HttpHeaders.LOCATION);
+        assertNotNull(location);
+        String token = location.substring(location.indexOf("#token=") + "#token=".length());
+
+        assertTrue(jwtUtil.validateToken(token));
+        assertEquals("Cliente", jwtUtil.extractClaim(token, claims -> claims.get("rol", String.class)));
+
+        Usuario provisioned = usuarioRepository.findByEmailIgnoreCase("new.user+1@gmail.com").orElseThrow();
+        assertTrue(Boolean.TRUE.equals(provisioned.getIsActive()));
+        assertEquals(RolEnum.CLIENTE, provisioned.getRol());
+        assertNull(provisioned.getHashedPassword());
+        assertEquals("new.user+1@gmail.com", provisioned.getEmail());
+        assertEquals(provisioned.getUsername(), jwtUtil.getUsername(token));
+
+        List<Auditoria> logs = auditoriaRepository.findTop100ByOrderByTimestampDesc();
+        assertEquals(1, logs.size());
+        assertEquals("LOGIN", logs.get(0).getAccion());
+        assertEquals(provisioned.getId(), logs.get(0).getUsuario().getId());
+        assertCookieCleared(callbackResult);
+    }
+
+    @Test
+    void usernameCollisionAppendsNumericSuffix() throws Exception {
+        usuarioRepository.save(new Usuario(null, "maria", passwordEncoder.encode("secret"),
+                RolEnum.CLIENTE, true, "other@sirbull.pe"));
+        stubEmail = "maria@gmail.com";
+        stubEmailVerified = true;
+
+        AuthStart start = initiateGoogleAuth();
+
+        MvcResult callbackResult = mockMvc.perform(get("/login/oauth2/code/google")
+                        .param("code", "mock-auth-code")
+                        .param("state", start.state())
+                        .cookie(start.cookie()))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(header().string(HttpHeaders.LOCATION, startsWith("http://localhost:5173/oauth2/callback#token=")))
+                .andReturn();
+
+        Usuario provisioned = usuarioRepository.findByEmailIgnoreCase("maria@gmail.com").orElseThrow();
+        assertEquals("maria1", provisioned.getUsername());
+        assertEquals(RolEnum.CLIENTE, provisioned.getRol());
+        assertNull(provisioned.getHashedPassword());
+    }
+
+    @Test
+    void walkInClienteWithMatchingEmailIsAutoLinkedToNewUsuario() throws Exception {
+        Cliente walkIn = new Cliente();
+        walkIn.setDni("11223344");
+        walkIn.setNombre("Walk In");
+        walkIn.setTelefono("999888777");
+        walkIn.setEmail("WalkIn@Gmail.com");
+        walkIn.setUsuario(null);
+        walkIn = clienteRepository.save(walkIn);
+
+        stubEmail = "walkin@gmail.com";
+        stubEmailVerified = true;
+
+        AuthStart start = initiateGoogleAuth();
+
+        mockMvc.perform(get("/login/oauth2/code/google")
+                        .param("code", "mock-auth-code")
+                        .param("state", start.state())
+                        .cookie(start.cookie()))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(header().string(HttpHeaders.LOCATION, startsWith("http://localhost:5173/oauth2/callback#token=")));
+
+        Usuario provisioned = usuarioRepository.findByEmailIgnoreCase("walkin@gmail.com").orElseThrow();
+        Cliente reloaded = clienteRepository.findById(walkIn.getId()).orElseThrow();
+        assertNotNull(reloaded.getUsuario());
+        assertEquals(provisioned.getId(), reloaded.getUsuario().getId());
+    }
+
+    @Test
+    void alreadyLinkedClienteIsNotOverwrittenOnNewGoogleLogin() throws Exception {
+        Usuario owner = usuarioRepository.save(new Usuario(null, "owner", passwordEncoder.encode("secret"),
+                RolEnum.CLIENTE, true, "owner@sirbull.pe"));
+        Cliente linked = new Cliente();
+        linked.setDni("22334455");
+        linked.setNombre("Already Linked");
+        linked.setTelefono("988777666");
+        linked.setEmail("shared@gmail.com");
+        linked.setUsuario(owner);
+        linked = clienteRepository.save(linked);
+
+        stubEmail = "shared@gmail.com";
+        stubEmailVerified = true;
+
+        AuthStart start = initiateGoogleAuth();
+
+        mockMvc.perform(get("/login/oauth2/code/google")
+                        .param("code", "mock-auth-code")
+                        .param("state", start.state())
+                        .cookie(start.cookie()))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(header().string(HttpHeaders.LOCATION, startsWith("http://localhost:5173/oauth2/callback#token=")));
+
+        Usuario provisioned = usuarioRepository.findByEmailIgnoreCase("shared@gmail.com").orElseThrow();
+        assertNotEquals(owner.getId(), provisioned.getId());
+        Cliente reloaded = clienteRepository.findById(linked.getId()).orElseThrow();
+        assertEquals(owner.getId(), reloaded.getUsuario().getId());
     }
 
     private AuthStart initiateGoogleAuth() throws Exception {

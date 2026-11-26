@@ -12,5 +12,6 @@ public interface ClienteRepository extends JpaRepository<Cliente, Long> {
     Optional<Cliente> findByTelefono(String telefono);
     Optional<Cliente> findByUsuarioId(Long usuarioId);
     Optional<Cliente> findByEmailIgnoreCase(String email);
+    Optional<Cliente> findFirstByEmailIgnoreCaseAndUsuarioIsNull(String email);
     boolean existsByDniOrTelefono(String dni, String telefono);
 }
