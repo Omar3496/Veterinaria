@@ -75,17 +75,7 @@ public class ClienteService {
             }
         }
 
-        boolean dniExists = dto.getDni() != null && !dto.getDni().isBlank()
-                && clienteRepository.findByDni(dto.getDni()).isPresent();
-        boolean telExists = dto.getTelefono() != null && !dto.getTelefono().isBlank()
-                && clienteRepository.findByTelefono(dto.getTelefono()).isPresent();
-
-        if (dniExists || telExists) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
-                    "El DNI o Teléfono ya está registrado"
-            );
-        }
+        validarDniYTelefonoUnicos(dto.getDni(), dto.getTelefono(), "El DNI o Teléfono ya está registrado");
 
         Usuario nuevoUsuario = null;
         if (hasUsername && hasPassword) {
@@ -178,12 +168,7 @@ public class ClienteService {
             );
         }
 
-        if (clienteRepository.findByDni(dni).isPresent() || clienteRepository.findByTelefono(telefono).isPresent()) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
-                    "DNI o Teléfono ya registrado"
-            );
-        }
+        validarDniYTelefonoUnicos(dni, telefono, "DNI o Teléfono ya registrado");
 
         Cliente cliente = new Cliente();
         cliente.setNombre(nombre);
@@ -194,5 +179,16 @@ public class ClienteService {
 
         Cliente guardado = clienteRepository.save(cliente);
         return clienteMapper.toDTO(guardado);
+    }
+
+    private void validarDniYTelefonoUnicos(String dni, String telefono, String errorMessage) {
+        boolean dniExists = dni != null && !dni.isBlank()
+                && clienteRepository.findByDni(dni).isPresent();
+        boolean telExists = telefono != null && !telefono.isBlank()
+                && clienteRepository.findByTelefono(telefono).isPresent();
+
+        if (dniExists || telExists) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, errorMessage);
+        }
     }
 }

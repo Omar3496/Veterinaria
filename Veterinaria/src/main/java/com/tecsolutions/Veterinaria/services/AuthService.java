@@ -12,10 +12,14 @@ import com.tecsolutions.Veterinaria.repository.ClienteRepository;
 import com.tecsolutions.Veterinaria.repository.PasswordResetTokenRepository;
 import com.tecsolutions.Veterinaria.repository.UsuarioRepository;
 import com.tecsolutions.Veterinaria.security.JwtUtil;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.io.File;
@@ -32,12 +36,15 @@ import java.util.*;
 @Transactional
 public class AuthService {
 
+    private static final Logger log = LoggerFactory.getLogger(AuthService.class);
+
     private final UsuarioRepository usuarioRepository;
     private final ClienteRepository clienteRepository;
     private final PasswordResetTokenRepository passwordResetTokenRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtUtil jwtUtil;
     private final AuditoriaService auditoriaService;
+    private final TransactionTemplate transactionTemplate;
     private final SecureRandom secureRandom = new SecureRandom();
 
     public AuthService(
@@ -46,13 +53,15 @@ public class AuthService {
             PasswordResetTokenRepository passwordResetTokenRepository,
             PasswordEncoder passwordEncoder,
             JwtUtil jwtUtil,
-            AuditoriaService auditoriaService) {
+            AuditoriaService auditoriaService,
+            TransactionTemplate transactionTemplate) {
         this.usuarioRepository = usuarioRepository;
         this.clienteRepository = clienteRepository;
         this.passwordResetTokenRepository = passwordResetTokenRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtUtil = jwtUtil;
         this.auditoriaService = auditoriaService;
+        this.transactionTemplate = transactionTemplate;
     }
 
     public TokenDTO login(String usernameOrEmail, String password) {
@@ -78,6 +87,58 @@ public class AuthService {
                 .accessToken(token)
                 .tokenType("bearer")
                 .build();
+    }
+
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public String loginWithGoogle(String email) {
+        String normalizedEmail = email.trim().toLowerCase(Locale.ROOT);
+        // Commit Usuario/Cliente provisioning before AuditoriaService (REQUIRES_NEW) inserts its FK row.
+        Usuario usuario = transactionTemplate.execute(status ->
+                usuarioRepository.findByEmailIgnoreCase(normalizedEmail)
+                        .orElseGet(() -> provisionGoogleClienteUsuario(normalizedEmail)));
+
+        if (!Boolean.TRUE.equals(usuario.getIsActive())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Usuario inactivo");
+        }
+
+        String token = jwtUtil.generateToken(usuario.getUsername(), usuario.getRol().getValue());
+        try {
+            auditoriaService.registrarAccion(usuario, "LOGIN", "/login/oauth2/code/google", null,
+                    "Inicio de sesión con Google exitoso");
+        } catch (Exception e) {
+            log.warn("No se pudo registrar auditoría de login Google para {}", usuario.getUsername(), e);
+        }
+        return token;
+    }
+
+    private Usuario provisionGoogleClienteUsuario(String normalizedEmail) {
+        String username = generateUniqueUsername(normalizedEmail);
+        Usuario nuevoUsuario = new Usuario(null, username, null, RolEnum.CLIENTE, true, normalizedEmail);
+        Usuario saved = usuarioRepository.save(nuevoUsuario);
+
+        clienteRepository.findFirstByEmailIgnoreCaseAndUsuarioIsNull(normalizedEmail)
+                .ifPresent(cliente -> {
+                    cliente.setUsuario(saved);
+                    clienteRepository.save(cliente);
+                });
+
+        return saved;
+    }
+
+    private String generateUniqueUsername(String normalizedEmail) {
+        int atIndex = normalizedEmail.indexOf('@');
+        String localPart = atIndex > 0 ? normalizedEmail.substring(0, atIndex) : normalizedEmail;
+        String base = localPart.replaceAll("[^a-z0-9._-]", "");
+        if (base.isEmpty()) {
+            base = "user";
+        }
+
+        String candidate = base;
+        int suffix = 1;
+        while (usuarioRepository.existsByUsername(candidate)) {
+            candidate = base + suffix++;
+        }
+        return candidate;
     }
 
     public Map<String, String> registrarCliente(RegistroClienteRequestDTO req) {

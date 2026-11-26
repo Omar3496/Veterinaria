@@ -42,6 +42,10 @@ public class GoogleOauth2FailureHandler implements AuthenticationFailureHandler 
             message = "Inicio de sesión con Google cancelado";
         }
 
+        redirectWithError(response, frontendUrl, message);
+    }
+
+    static void redirectWithError(HttpServletResponse response, String frontendUrl, String message) throws IOException {
         String encoded = URLEncoder.encode(message, StandardCharsets.UTF_8);
         response.sendRedirect(frontendUrl + "/login?oauth_error=" + encoded);
     }
