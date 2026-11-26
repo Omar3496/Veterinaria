@@ -30,5 +30,6 @@ public class Usuario {
     @Column(name = "is_active")
     private Boolean isActive = true;
 
+    @Column(unique = true)
     private String email;
 }

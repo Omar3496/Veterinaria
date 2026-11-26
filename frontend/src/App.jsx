@@ -15,6 +15,7 @@ import Usuarios from './pages/Usuarios'
 import ExamenesAuxiliares from './pages/ExamenesAuxiliares'
 import Landing from './pages/Landing'
 import PortalCliente from './pages/PortalCliente'
+import OAuth2Callback from './pages/OAuth2Callback'
 import ResetPassword from './pages/ResetPassword'
 import BlogList from './pages/BlogList'
 import BlogPost from './pages/BlogPost'
@@ -147,6 +148,7 @@ function AnimatedRoutes() {
       <ScrollToTop />
       <Routes location={location}>
       <Route path="/login" element={<PageTransition><Login /></PageTransition>} />
+      <Route path="/oauth2/callback" element={<OAuth2Callback />} />
       <Route path="/reset-password" element={<PageTransition><ResetPassword /></PageTransition>} />
       <Route path="/" element={<PageTransition><Landing /></PageTransition>} />
       <Route path="/blog" element={<PageTransition><BlogList /></PageTransition>} />

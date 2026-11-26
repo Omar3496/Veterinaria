@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { useNavigate, Link } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { useNavigate, Link, useSearchParams } from 'react-router-dom'
 import { useAuthStore } from '../store/authStore'
 import api from '../api/axiosConfig'
 import { ArrowLeft, Mail, Lock, User, LogIn } from 'lucide-react'
@@ -16,8 +16,25 @@ export default function Login() {
   const [forgotMsg, setForgotMsg] = useState('')
   const [forgotLoading, setForgotLoading] = useState(false)
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
   
   const login = useAuthStore(state => state.login)
+
+  useEffect(() => {
+    const oauthError = searchParams.get('oauth_error')
+    if (oauthError) {
+      setError(oauthError)
+    }
+  }, [searchParams])
+
+  const handleGoogleLogin = () => {
+    const backendOrigin = import.meta.env.VITE_API_BASE_URL || (
+      window.location.port === '5173' || window.location.port === '4173'
+        ? `${window.location.protocol}//${window.location.hostname}:8081`
+        : window.location.origin
+    )
+    window.location.href = `${backendOrigin.replace(/\/+$/, '')}/oauth2/authorization/google`
+  }
 
   const handleSubmit = async (e) => {
     e.preventDefault()
@@ -161,6 +178,26 @@ export default function Login() {
                 )}
               </button>
             </form>
+
+            <div className="my-5 flex items-center gap-3">
+              <div className="h-px flex-1 bg-slate-200"></div>
+              <span className="text-xs font-medium text-slate-400 uppercase">o</span>
+              <div className="h-px flex-1 bg-slate-200"></div>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleGoogleLogin}
+              className="w-full py-3 rounded-xl bg-white text-slate-700 font-bold text-sm border border-slate-200 hover:bg-slate-50 hover:border-slate-300 transition-colors flex items-center justify-center gap-2.5 shadow-sm"
+            >
+              <svg className="w-5 h-5" viewBox="0 0 24 24" aria-hidden="true">
+                <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z" />
+                <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.37 24 12 24Z" />
+                <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z" />
+                <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.37 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z" />
+              </svg>
+              Continuar con Google
+            </button>
 
             {/* Footer info */}
             <div className="text-center mt-6 flex items-center justify-center gap-1.5 text-xs text-slate-400">

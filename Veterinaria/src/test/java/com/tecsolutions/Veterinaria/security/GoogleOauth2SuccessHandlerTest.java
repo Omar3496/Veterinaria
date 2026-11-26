@@ -1,10 +1,9 @@
 package com.tecsolutions.Veterinaria.security;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tecsolutions.Veterinaria.model.RolEnum;
 import com.tecsolutions.Veterinaria.model.Usuario;
 import com.tecsolutions.Veterinaria.repository.UsuarioRepository;
+import com.tecsolutions.Veterinaria.services.AuditoriaService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -16,15 +15,24 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.oauth2.core.user.DefaultOAuth2User;
 import org.springframework.security.oauth2.core.user.OAuth2User;
 
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class GoogleOauth2SuccessHandlerTest {
+
+    private static final String FRONTEND_URL = "http://localhost:5173";
 
     @Mock
     private UsuarioRepository usuarioRepository;
@@ -33,18 +41,20 @@ class GoogleOauth2SuccessHandlerTest {
     private JwtUtil jwtUtil;
 
     @Mock
+    private AuditoriaService auditoriaService;
+
+    @Mock
     private Authentication authentication;
 
-    private final ObjectMapper objectMapper = new ObjectMapper();
     private GoogleOauth2SuccessHandler handler;
 
     @BeforeEach
     void setUp() {
-        handler = new GoogleOauth2SuccessHandler(usuarioRepository, jwtUtil, objectMapper);
+        handler = new GoogleOauth2SuccessHandler(usuarioRepository, jwtUtil, auditoriaService, FRONTEND_URL);
     }
 
     @Test
-    void unverifiedEmailReturns401WithDetail() throws Exception {
+    void unverifiedEmailRedirectsToLoginWithOauthError() throws Exception {
         OAuth2User user = new DefaultOAuth2User(List.of(),
                 Map.of("email", "vet@sirbull.com", "email_verified", false), "email");
         when(authentication.getPrincipal()).thenReturn(user);
@@ -52,13 +62,14 @@ class GoogleOauth2SuccessHandlerTest {
         MockHttpServletResponse response = new MockHttpServletResponse();
         handler.onAuthenticationSuccess(new MockHttpServletRequest(), response, authentication);
 
-        assertEquals(401, response.getStatus());
-        JsonNode json = objectMapper.readTree(response.getContentAsString());
-        assertEquals("Correo de Google no verificado", json.get("detail").asText());
+        assertEquals(302, response.getStatus());
+        assertEquals(FRONTEND_URL + "/login?oauth_error=" + encode("Correo de Google no verificado"),
+                response.getRedirectedUrl());
+        verifyNoInteractions(auditoriaService);
     }
 
     @Test
-    void unknownUserReturns403WithDetail() throws Exception {
+    void unknownUserRedirectsToLoginWithOauthError() throws Exception {
         OAuth2User user = new DefaultOAuth2User(List.of(),
                 Map.of("email", "missing@sirbull.com", "email_verified", true), "email");
         when(authentication.getPrincipal()).thenReturn(user);
@@ -67,14 +78,15 @@ class GoogleOauth2SuccessHandlerTest {
         MockHttpServletResponse response = new MockHttpServletResponse();
         handler.onAuthenticationSuccess(new MockHttpServletRequest(), response, authentication);
 
-        assertEquals(403, response.getStatus());
-        JsonNode json = objectMapper.readTree(response.getContentAsString());
-        assertEquals("Usuario no encontrado. Solicita al administrador que registre tu correo",
-                json.get("detail").asText());
+        assertEquals(302, response.getStatus());
+        assertEquals(FRONTEND_URL + "/login?oauth_error="
+                        + encode("Usuario no encontrado. Solicita al administrador que registre tu correo"),
+                response.getRedirectedUrl());
+        verifyNoInteractions(auditoriaService);
     }
 
     @Test
-    void inactiveUserReturns403WithDetail() throws Exception {
+    void inactiveUserRedirectsToLoginWithOauthError() throws Exception {
         OAuth2User user = new DefaultOAuth2User(List.of(),
                 Map.of("email", "inactive@sirbull.com", "email_verified", true), "email");
         when(authentication.getPrincipal()).thenReturn(user);
@@ -84,13 +96,14 @@ class GoogleOauth2SuccessHandlerTest {
         MockHttpServletResponse response = new MockHttpServletResponse();
         handler.onAuthenticationSuccess(new MockHttpServletRequest(), response, authentication);
 
-        assertEquals(403, response.getStatus());
-        JsonNode json = objectMapper.readTree(response.getContentAsString());
-        assertEquals("Usuario inactivo", json.get("detail").asText());
+        assertEquals(302, response.getStatus());
+        assertEquals(FRONTEND_URL + "/login?oauth_error=" + encode("Usuario inactivo"),
+                response.getRedirectedUrl());
+        verifyNoInteractions(auditoriaService);
     }
 
     @Test
-    void activeUserReturns200WithTokenDto() throws Exception {
+    void activeUserRecordsAuditoriaAndRedirectsWithTokenFragment() throws Exception {
         OAuth2User user = new DefaultOAuth2User(List.of(),
                 Map.of("email", "vet@sirbull.com", "email_verified", true), "email");
         when(authentication.getPrincipal()).thenReturn(user);
@@ -101,9 +114,13 @@ class GoogleOauth2SuccessHandlerTest {
         MockHttpServletResponse response = new MockHttpServletResponse();
         handler.onAuthenticationSuccess(new MockHttpServletRequest(), response, authentication);
 
-        assertEquals(200, response.getStatus());
-        JsonNode json = objectMapper.readTree(response.getContentAsString());
-        assertEquals("jwt-token-123", json.get("access_token").asText());
-        assertEquals("bearer", json.get("token_type").asText());
+        assertEquals(302, response.getStatus());
+        assertEquals(FRONTEND_URL + "/oauth2/callback#token=jwt-token-123", response.getRedirectedUrl());
+        verify(auditoriaService).registrarAccion(eq(active), eq("LOGIN"), eq("/login/oauth2/code/google"), isNull(),
+                anyString());
+    }
+
+    private static String encode(String value) {
+        return URLEncoder.encode(value, StandardCharsets.UTF_8);
     }
 }
