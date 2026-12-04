@@ -1,6 +1,6 @@
 # Persistent File-Backed Database, Portable Datasource Config & Deliverable SQL Script
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 ## Problem Statement
 
