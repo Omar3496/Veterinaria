@@ -39,7 +39,7 @@ Monorepo for **Sirbull Pet Clinic**, an integrated veterinary clinic management,
 
 * **Language & Runtime**: Java 25 (`eclipse-temurin:25`), Maven Wrapper (`./mvnw`, `./mvnw.cmd`).
 * **Framework**: Spring Boot `4.1.1` (`spring-boot-starter-webmvc`), Lombok.
-* **Database & ORM**: Spring Data JPA / Hibernate (`spring-boot-starter-data-jpa`), H2 in-memory (`jdbc:h2:mem:idat_proyecto_db`, console at `/h2-console`) for dev/test; PostgreSQL 15 target for production (`RNF-17`).
+* **Database & ORM**: Spring Data JPA / Hibernate (`spring-boot-starter-data-jpa`), file-backed H2 (`jdbc:h2:file:./data/idat_proyecto_db;AUTO_SERVER=TRUE`, console at `/h2-console` in `dev` profile only) for local runtime, isolated in-memory H2 (`jdbc:h2:mem:idat_proyecto_db_test;DB_CLOSE_DELAY=-1`) for automated tests, and auto-detected JDBC driver/Hibernate dialect for PostgreSQL 15 / MySQL portability via `SPRING_DATASOURCE_*` (`RNF-17`).
 * **Security**: Spring Security (`spring-boot-starter-security`) with stateless `BCryptPasswordEncoder` + JDK `HmacSHA256` JWT filter (`OncePerRequestFilter`).
 * **Testing**: JUnit 5, MockMvc, `spring-boot-starter-webmvc-test`, `spring-boot-starter-data-jpa-test`, `spring-boot-starter-security-test`.
 
