@@ -1,7 +1,7 @@
 -- =============================================================================
 -- Sirbull Pet Clinic (Veterinaria) — Standalone Database Script (H2 / ANSI SQL)
 -- 28-entity relational schema (DDL + indexes) & initial demo dataset (DML)
--- Compatible with Hibernate ddl-auto=validate on H2 2.x and PostgreSQL 15+
+-- Compatible with Hibernate ddl-auto=validate on H2 2.x (ANSI SQL; demo DML uses H2 DATEADD)
 -- =============================================================================
 
 -- -----------------------------------------------------------------------------
@@ -344,22 +344,9 @@ CREATE TABLE password_reset_tokens (
 -- 2. SECONDARY INDEXES (RNF-08)
 -- -----------------------------------------------------------------------------
 
-CREATE INDEX idx_usuarios_username ON usuarios (username);
-CREATE INDEX idx_configuracion_clave ON configuracion (clave);
-CREATE INDEX idx_comprobantes_seq_serie ON comprobantes_seq (serie);
-CREATE INDEX idx_proveedores_ruc ON proveedores (ruc);
-CREATE INDEX idx_categorias_nombre ON categorias (nombre);
-CREATE INDEX idx_familias_nombre ON familias (nombre);
-CREATE INDEX idx_marcas_nombre ON marcas (nombre);
-CREATE INDEX idx_examenes_auxiliares_nombre ON examenes_auxiliares (nombre);
-CREATE INDEX idx_clientes_dni ON clientes (dni);
-CREATE INDEX idx_clientes_telefono ON clientes (telefono);
 CREATE INDEX idx_mascotas_nombre ON mascotas (nombre);
-CREATE INDEX idx_productos_sku ON productos (sku);
 CREATE INDEX idx_stock_almacen_producto_id ON productos_stock_almacen (producto_id);
 CREATE INDEX idx_ventas_codigo_recojo ON ventas (codigo_recojo);
-CREATE INDEX idx_notas_credito_codigo ON notas_credito (codigo);
-CREATE INDEX idx_password_reset_tokens_hash ON password_reset_tokens (token_hash);
 
 -- -----------------------------------------------------------------------------
 -- 3. INITIAL DEMO DATASET (matching DataSeeder.java)

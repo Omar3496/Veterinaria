@@ -1,5 +1,6 @@
 package com.tecsolutions.Veterinaria;
 
+import com.jayway.jsonpath.JsonPath;
 import com.tecsolutions.Veterinaria.model.Cliente;
 import com.tecsolutions.Veterinaria.repository.*;
 import org.junit.jupiter.api.Test;
@@ -124,10 +125,7 @@ class StandaloneSqlScriptIntegrationTests {
                     .andReturn();
 
             String body = tokenResult.getResponse().getContentAsString();
-            String tokenPrefix = "\"access_token\":\"";
-            int start = body.indexOf(tokenPrefix) + tokenPrefix.length();
-            int end = body.indexOf('"', start);
-            String jwt = body.substring(start, end);
+            String jwt = JsonPath.read(body, "$.access_token");
             assertFalse(jwt.isBlank());
 
             mockMvc.perform(get("/api/usuarios")

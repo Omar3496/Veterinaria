@@ -84,36 +84,26 @@ class DataSeederGatingIntegrationTests {
                 .run(args)) {
 
             assertEquals("true", first.getEnvironment().getProperty("app.seed.enabled"));
-            assertEquals(5, first.getBean(UsuarioRepository.class).count());
-            assertEquals(2, first.getBean(ClienteRepository.class).count());
-            assertEquals(5, first.getBean(MascotaRepository.class).count());
-            assertEquals(49, first.getBean(ProductoRepository.class).count());
-            assertEquals(49, first.getBean(StockAlmacenRepository.class).count());
+            assertSeededDemoCounts(first);
         }
 
         try (ConfigurableApplicationContext second = new SpringApplicationBuilder(VeterinariaApplication.class)
                 .web(WebApplicationType.NONE)
                 .run(args)) {
 
-            UsuarioRepository usuarioRepo = second.getBean(UsuarioRepository.class);
-            ClienteRepository clienteRepo = second.getBean(ClienteRepository.class);
-            MascotaRepository mascotaRepo = second.getBean(MascotaRepository.class);
-            ProductoRepository productoRepo = second.getBean(ProductoRepository.class);
-            StockAlmacenRepository stockRepo = second.getBean(StockAlmacenRepository.class);
-
-            assertEquals(5, usuarioRepo.count());
-            assertEquals(2, clienteRepo.count());
-            assertEquals(5, mascotaRepo.count());
-            assertEquals(49, productoRepo.count());
-            assertEquals(49, stockRepo.count());
+            assertSeededDemoCounts(second);
 
             second.getBean(DataSeeder.class).seed();
 
-            assertEquals(5, usuarioRepo.count());
-            assertEquals(2, clienteRepo.count());
-            assertEquals(5, mascotaRepo.count());
-            assertEquals(49, productoRepo.count());
-            assertEquals(49, stockRepo.count());
+            assertSeededDemoCounts(second);
         }
+    }
+
+    private static void assertSeededDemoCounts(ConfigurableApplicationContext ctx) {
+        assertEquals(5, ctx.getBean(UsuarioRepository.class).count());
+        assertEquals(2, ctx.getBean(ClienteRepository.class).count());
+        assertEquals(5, ctx.getBean(MascotaRepository.class).count());
+        assertEquals(49, ctx.getBean(ProductoRepository.class).count());
+        assertEquals(49, ctx.getBean(StockAlmacenRepository.class).count());
     }
 }
