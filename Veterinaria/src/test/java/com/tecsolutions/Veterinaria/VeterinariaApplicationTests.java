@@ -12,7 +12,11 @@ import java.time.LocalDateTime;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-@SpringBootTest
+// Isolated empty H2 DB so DataSeeder or other test classes cannot collide on DNI/SKU/clave
+@SpringBootTest(properties = {
+        "spring.datasource.url=jdbc:h2:mem:veterinaria_app_test;DB_CLOSE_DELAY=-1",
+        "app.seed.enabled=false"
+})
 @Transactional
 class VeterinariaApplicationTests {
 

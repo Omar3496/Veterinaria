@@ -12,7 +12,11 @@ import static org.hamcrest.Matchers.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@SpringBootTest
+// Isolated H2 DB so earlier test classes calling deleteAll() cannot wipe DataSeeder fixtures
+@SpringBootTest(properties = {
+        "spring.datasource.url=jdbc:h2:mem:dashboard_profesor_test;DB_CLOSE_DELAY=-1",
+        "app.seed.enabled=true"
+})
 class DashboardProfesorTests {
 
     @Autowired
