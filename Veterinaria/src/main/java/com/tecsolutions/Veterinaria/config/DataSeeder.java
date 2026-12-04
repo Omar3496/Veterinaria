@@ -2,6 +2,7 @@ package com.tecsolutions.Veterinaria.config;
 
 import com.tecsolutions.Veterinaria.model.*;
 import com.tecsolutions.Veterinaria.repository.*;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
@@ -26,6 +27,7 @@ public class DataSeeder implements CommandLineRunner {
     private final CitaRepository citaRepository;
     private final ExamenAuxiliarRepository examenAuxiliarRepository;
     private final PasswordEncoder passwordEncoder;
+    private final boolean seedEnabled;
 
     public DataSeeder(
             UsuarioRepository usuarioRepository,
@@ -39,7 +41,8 @@ public class DataSeeder implements CommandLineRunner {
             StockAlmacenRepository stockAlmacenRepository,
             CitaRepository citaRepository,
             ExamenAuxiliarRepository examenAuxiliarRepository,
-            PasswordEncoder passwordEncoder) {
+            PasswordEncoder passwordEncoder,
+            @Value("${app.seed.enabled:true}") boolean seedEnabled) {
         this.usuarioRepository = usuarioRepository;
         this.clienteRepository = clienteRepository;
         this.mascotaRepository = mascotaRepository;
@@ -52,11 +55,15 @@ public class DataSeeder implements CommandLineRunner {
         this.citaRepository = citaRepository;
         this.examenAuxiliarRepository = examenAuxiliarRepository;
         this.passwordEncoder = passwordEncoder;
+        this.seedEnabled = seedEnabled;
     }
 
     @Override
     @Transactional
     public void run(String... args) {
+        if (!seedEnabled) {
+            return;
+        }
         seed();
     }
 

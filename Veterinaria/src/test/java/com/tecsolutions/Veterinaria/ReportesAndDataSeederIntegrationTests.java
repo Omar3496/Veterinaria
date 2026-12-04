@@ -237,7 +237,7 @@ public class ReportesAndDataSeederIntegrationTests {
     class DataSeederTests {
 
         @Test
-        @DisplayName("DataSeeder seeds demo users, clients, pets, exams, provider, and 47 products")
+        @DisplayName("DataSeeder seeds demo users, clients, pets, exams, provider, and 49 products")
         void testDataSeederExecution() {
             limpiarBaseDatos();
             assertEquals(0, usuarioRepository.count());
@@ -257,8 +257,8 @@ public class ReportesAndDataSeederIntegrationTests {
             assertTrue(clienteRepository.findByDni("12345678").isPresent());
             assertTrue(clienteRepository.findByDni("87654321").isPresent());
 
-            // 3 Demo pets
-            assertEquals(3, mascotaRepository.count());
+            // 5 Demo pets
+            assertEquals(5, mascotaRepository.count());
 
             // 8 Demo ExamenAuxiliar items
             assertEquals(8, examenAuxiliarRepository.count());
@@ -266,14 +266,14 @@ public class ReportesAndDataSeederIntegrationTests {
             // 1 Provider
             assertEquals(1, proveedorRepository.count());
 
-            // 47 Products (P001, P002, P003..P047)
-            assertEquals(47, productoRepository.count());
+            // 49 Products (P001, P002, P003..P049)
+            assertEquals(49, productoRepository.count());
             assertTrue(productoRepository.findBySku("P001").isPresent());
             assertTrue(productoRepository.findBySku("P002").isPresent());
-            assertTrue(productoRepository.findBySku("P047").isPresent());
+            assertTrue(productoRepository.findBySku("P049").isPresent());
 
-            // 47 StockAlmacen ("Disponible")
-            assertEquals(47, stockAlmacenRepository.count());
+            // 49 StockAlmacen ("Disponible")
+            assertEquals(49, stockAlmacenRepository.count());
 
             // 2 Sample appointments
             assertEquals(2, citaRepository.count());
@@ -291,7 +291,7 @@ public class ReportesAndDataSeederIntegrationTests {
             long examCountFirst = examenAuxiliarRepository.count();
 
             assertEquals(5, userCountFirst);
-            assertEquals(47, prodCountFirst);
+            assertEquals(49, prodCountFirst);
             assertEquals(2, clientCountFirst);
             assertEquals(8, examCountFirst);
 
