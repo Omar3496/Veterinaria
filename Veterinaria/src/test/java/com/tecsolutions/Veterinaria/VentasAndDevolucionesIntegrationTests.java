@@ -344,6 +344,81 @@ public class VentasAndDevolucionesIntegrationTests {
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.detail", containsString("Tipo de comprobante")));
         }
+
+        @Test
+        @DisplayName("Should reject non-positive staff custom unit prices and accept positive custom unit prices")
+        void testStaffCustomUnitPriceValidation() throws Exception {
+            VentaCreateDTO zeroPrice = VentaCreateDTO.builder()
+                    .clienteId(clientePrincipal.getId())
+                    .metodoPago("Efectivo")
+                    .tipoComprobante("Boleta")
+                    .documentoFiscal("12345678")
+                    .detalles(List.of(new DetalleVentaCreateDTO(prodOk.getId(), 1, 0.0)))
+                    .build();
+
+            mockMvc.perform(post("/api/ventas")
+                            .header("Authorization", "Bearer " + tokenFor(recepUser))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(zeroPrice)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.detail", not(blankOrNullString())));
+
+            VentaCreateDTO negativePrice = VentaCreateDTO.builder()
+                    .clienteId(clientePrincipal.getId())
+                    .metodoPago("Efectivo")
+                    .tipoComprobante("Boleta")
+                    .documentoFiscal("12345678")
+                    .detalles(List.of(new DetalleVentaCreateDTO(prodOk.getId(), 2, -15.0)))
+                    .build();
+
+            mockMvc.perform(post("/api/ventas")
+                            .header("Authorization", "Bearer " + tokenFor(adminUser))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(negativePrice)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.detail", not(blankOrNullString())));
+
+            assertEquals(0, ventaRepository.count());
+            assertEquals(20, productoRepository.findById(prodOk.getId()).orElseThrow().getStock());
+
+            VentaCreateDTO positiveCustomPrice = VentaCreateDTO.builder()
+                    .clienteId(clientePrincipal.getId())
+                    .metodoPago("Efectivo")
+                    .tipoComprobante("Boleta")
+                    .documentoFiscal("12345678")
+                    .detalles(List.of(new DetalleVentaCreateDTO(prodOk.getId(), 2, 45.0)))
+                    .build();
+
+            mockMvc.perform(post("/api/ventas")
+                            .header("Authorization", "Bearer " + tokenFor(recepUser))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(positiveCustomPrice)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.total").value(90.0))
+                    .andExpect(jsonPath("$.detalles[0].precio_unitario").value(45.0))
+                    .andExpect(jsonPath("$.detalles[0].subtotal").value(90.0));
+        }
+
+        @Test
+        @DisplayName("Should reject sales with zero or negative quantities")
+        void testNonPositiveQuantityRejected() throws Exception {
+            for (int qty : List.of(0, -2)) {
+                VentaCreateDTO payload = VentaCreateDTO.builder()
+                        .metodoPago("Efectivo")
+                        .tipoComprobante("Boleta")
+                        .documentoFiscal("12345678")
+                        .detalles(List.of(new DetalleVentaCreateDTO(prodOk.getId(), qty, 50.0)))
+                        .build();
+
+                mockMvc.perform(post("/api/ventas")
+                                .header("Authorization", "Bearer " + tokenFor(clienteUser))
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(payload)))
+                        .andExpect(status().isBadRequest())
+                        .andExpect(jsonPath("$.detail", containsString("cantidad")));
+            }
+            assertEquals(0, ventaRepository.count());
+        }
     }
 
     @Nested
@@ -551,6 +626,36 @@ public class VentasAndDevolucionesIntegrationTests {
                             .header("Authorization", "Bearer " + tokenFor(otroClienteUser)))
                     .andExpect(status().isForbidden())
                     .andExpect(jsonPath("$.detail", containsString("No tienes acceso a esta venta")));
+        }
+
+        @Test
+        @DisplayName("Should ignore client-supplied precio_unitario and use authoritative catalog price")
+        void testClienteCannotOverrideCatalogPrice() throws Exception {
+            VentaCreateDTO payload = VentaCreateDTO.builder()
+                    .metodoPago("Tarjeta")
+                    .tipoComprobante("Boleta")
+                    .documentoFiscal("12345678")
+                    .detalles(List.of(
+                            new DetalleVentaCreateDTO(prodOk.getId(), 3, 0.01),
+                            new DetalleVentaCreateDTO(prodPocoStock.getId(), 1, -25.0)
+                    ))
+                    .build();
+
+            MvcResult res = mockMvc.perform(post("/api/ventas")
+                            .header("Authorization", "Bearer " + tokenFor(clienteUser))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(payload)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.total").value(175.0))
+                    .andExpect(jsonPath("$.detalles[0].precio_unitario").value(50.0))
+                    .andExpect(jsonPath("$.detalles[0].subtotal").value(150.0))
+                    .andExpect(jsonPath("$.detalles[1].precio_unitario").value(25.0))
+                    .andExpect(jsonPath("$.detalles[1].subtotal").value(25.0))
+                    .andReturn();
+
+            long ventaId = objectMapper.readTree(res.getResponse().getContentAsString()).get("id").asLong();
+            Venta persisted = ventaRepository.findById(ventaId).orElseThrow();
+            assertEquals(175.0, persisted.getTotal());
         }
     }
 
@@ -848,6 +953,83 @@ public class VentasAndDevolucionesIntegrationTests {
                             .content(objectMapper.writeValueAsString(req)))
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.detail", containsString("ya cuenta con una devolución registrada")));
+        }
+
+        @Test
+        @DisplayName("Should reject return amounts exceeding net paid total or non-positive, and allow valid partial refund")
+        void testRefundAmountBoundsValidation() throws Exception {
+            // Create active NotaCredito of 40.0 so a 2x50.0 (100.0) sale has net monetary paid total = 60.0
+            NotaCredito nc = new NotaCredito();
+            nc.setCodigo("NC-CAP01");
+            nc.setCliente(clientePrincipal);
+            nc.setMonto(40.0);
+            nc.setSaldo(40.0);
+            nc.setEstado("ACTIVA");
+            nc.setFechaEmision(LocalDateTime.now());
+            nc.setFechaVencimiento(LocalDateTime.now().plusDays(180));
+            nc = notaCreditoRepository.save(nc);
+
+            VentaCreateDTO ventaReq = VentaCreateDTO.builder()
+                    .clienteId(clientePrincipal.getId())
+                    .metodoPago("Efectivo")
+                    .tipoComprobante("Boleta")
+                    .documentoFiscal("12345678")
+                    .notaCreditoId(nc.getId())
+                    .detalles(List.of(new DetalleVentaCreateDTO(prodOk.getId(), 2, 50.0)))
+                    .build();
+
+            MvcResult res = mockMvc.perform(post("/api/ventas")
+                            .header("Authorization", "Bearer " + tokenFor(recepUser))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(ventaReq)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.total").value(60.0))
+                    .andReturn();
+
+            long ventaId = objectMapper.readTree(res.getResponse().getContentAsString()).get("id").asLong();
+
+            mockMvc.perform(put("/api/ventas/" + ventaId + "/estado?estado=Confirmada")
+                            .header("Authorization", "Bearer " + tokenFor(adminUser)))
+                    .andExpect(status().isOk());
+            mockMvc.perform(put("/api/ventas/" + ventaId + "/estado?estado=Entregada")
+                            .header("Authorization", "Bearer " + tokenFor(adminUser)))
+                    .andExpect(status().isOk());
+
+            // Exceeds net paid total (60.0) -> 400
+            for (double invalidMonto : List.of(60.01, 100.0, 0.0, -10.0)) {
+                DevolucionRequestDTO badReq = DevolucionRequestDTO.builder()
+                        .tipo("EXTORNO")
+                        .motivo("Monto inválido")
+                        .monto(invalidMonto)
+                        .build();
+
+                mockMvc.perform(post("/api/ventas/" + ventaId + "/devolver")
+                                .header("Authorization", "Bearer " + tokenFor(adminUser))
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(badReq)))
+                        .andExpect(status().isBadRequest())
+                        .andExpect(jsonPath("$.detail", not(blankOrNullString())));
+            }
+
+            assertEquals(0, devolucionRepository.count());
+            assertEquals(18, productoRepository.findById(prodOk.getId()).orElseThrow().getStock());
+
+            // Valid partial refund within paid total (0 < 45.0 <= 60.0) -> 200
+            DevolucionRequestDTO validReq = DevolucionRequestDTO.builder()
+                    .tipo("EXTORNO")
+                    .motivo("Devolución parcial")
+                    .monto(45.0)
+                    .build();
+
+            mockMvc.perform(post("/api/ventas/" + ventaId + "/devolver")
+                            .header("Authorization", "Bearer " + tokenFor(adminUser))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(validReq)))
+                    .andExpect(status().isOk());
+
+            List<Devolucion> devs = devolucionRepository.findAll();
+            assertEquals(1, devs.size());
+            assertEquals(45.0, devs.get(0).getMonto());
         }
     }
 }

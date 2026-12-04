@@ -96,6 +96,20 @@ public class VacunaService {
         dbVacuna.setVeterinario(vet);
 
         dbVacuna = vacunaRepository.save(dbVacuna);
+
+        if (producto != null) {
+            productoService.registrarMovimiento(
+                    producto,
+                    "VACUNA",
+                    -1,
+                    null,
+                    null,
+                    "Aplicación de vacuna " + tipo + " a " + mascota.getNombre(),
+                    "Vacuna #" + dbVacuna.getId() + " - Mascota #" + mascota.getId(),
+                    vet
+            );
+        }
+
         return vacunaMapper.toDTO(dbVacuna);
     }
 

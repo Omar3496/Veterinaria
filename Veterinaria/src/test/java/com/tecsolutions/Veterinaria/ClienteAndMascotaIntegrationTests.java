@@ -7,13 +7,17 @@ import com.tecsolutions.Veterinaria.model.Cliente;
 import com.tecsolutions.Veterinaria.model.Mascota;
 import com.tecsolutions.Veterinaria.model.RolEnum;
 import com.tecsolutions.Veterinaria.model.Usuario;
+import com.tecsolutions.Veterinaria.model.Venta;
+import com.tecsolutions.Veterinaria.model.VentaEstado;
 import com.tecsolutions.Veterinaria.repository.AuditoriaRepository;
 import com.tecsolutions.Veterinaria.repository.ClienteRepository;
 import com.tecsolutions.Veterinaria.repository.MascotaRepository;
 import com.tecsolutions.Veterinaria.repository.PasswordResetTokenRepository;
 import com.tecsolutions.Veterinaria.repository.UsuarioRepository;
+import com.tecsolutions.Veterinaria.repository.VentaRepository;
 import com.tecsolutions.Veterinaria.security.JwtUtil;
 import com.tecsolutions.Veterinaria.security.RateLimitingFilter;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -61,6 +65,9 @@ public class ClienteAndMascotaIntegrationTests {
     private AuditoriaRepository auditoriaRepository;
 
     @Autowired
+    private VentaRepository ventaRepository;
+
+    @Autowired
     private PasswordEncoder passwordEncoder;
 
     @Autowired
@@ -90,6 +97,7 @@ public class ClienteAndMascotaIntegrationTests {
                 .build();
 
         rateLimitingFilter.reset();
+        ventaRepository.deleteAll();
         mascotaRepository.deleteAll();
         passwordResetTokenRepository.deleteAll();
         auditoriaRepository.deleteAll();
@@ -142,6 +150,11 @@ public class ClienteAndMascotaIntegrationTests {
         mascota2 = mascotaRepository.save(mascota2);
     }
 
+    @AfterEach
+    void tearDown() {
+        ventaRepository.deleteAll();
+    }
+
     private String tokenFor(Usuario usuario) {
         return jwtUtil.generateToken(usuario.getUsername(), usuario.getRol().getValue());
     }
@@ -174,6 +187,37 @@ public class ClienteAndMascotaIntegrationTests {
                             .header("Authorization", "Bearer " + tokenFor(recepUser)))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$", hasSize(2)));
+        }
+
+        @Test
+        @DisplayName("GET /api/clientes supports arbitrary skip/limit SQL pagination")
+        void testListClientsPaginationWithNonMultipleSkip() throws Exception {
+            for (int i = 3; i <= 5; i++) {
+                Cliente extra = new Cliente();
+                extra.setDni("3333333" + i);
+                extra.setNombre("Cliente Extra " + i);
+                extra.setTelefono("93333333" + i);
+                extra.setEmail("extra" + i + "@sirbull.pe");
+                clienteRepository.save(extra);
+            }
+
+            mockMvc.perform(get("/api/clientes")
+                            .header("Authorization", "Bearer " + tokenFor(adminUser))
+                            .param("skip", "1")
+                            .param("limit", "2"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$", hasSize(2)))
+                    .andExpect(jsonPath("$[0].dni").value("22222222"))
+                    .andExpect(jsonPath("$[1].dni").value("33333333"));
+
+            mockMvc.perform(get("/api/clientes")
+                            .header("Authorization", "Bearer " + tokenFor(adminUser))
+                            .param("skip", "3")
+                            .param("limit", "2"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$", hasSize(2)))
+                    .andExpect(jsonPath("$[0].dni").value("33333334"))
+                    .andExpect(jsonPath("$[1].dni").value("33333335"));
         }
 
         @Test
@@ -566,22 +610,63 @@ public class ClienteAndMascotaIntegrationTests {
     }
 
     @Nested
-    @DisplayName("3. Admin Client Deletion & Cascading Tests")
+    @DisplayName("3. Admin Client Deletion & History Guard Tests")
     class AdminDeleteClientTests {
 
         @Test
-        @DisplayName("Admin deletes client and cascades deletion to pets")
-        void testDeleteClientSuccessCascadingPets() throws Exception {
-            mockMvc.perform(delete("/api/clientes/" + cliente1.getId())
+        @DisplayName("Admin deletes client without history succeeds (200 OK)")
+        void testDeleteClientWithoutHistorySuccess() throws Exception {
+            Cliente sinHistorial = new Cliente();
+            sinHistorial.setDni("88888888");
+            sinHistorial.setNombre("Cliente Nuevo");
+            sinHistorial.setTelefono("988888888");
+            sinHistorial.setEmail("nuevo@sirbull.pe");
+            sinHistorial = clienteRepository.save(sinHistorial);
+
+            mockMvc.perform(delete("/api/clientes/" + sinHistorial.getId())
                             .header("Authorization", "Bearer " + tokenFor(adminUser)))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.detail").value("Cliente eliminado"));
 
-            assertFalse(clienteRepository.findById(cliente1.getId()).isPresent());
-            assertFalse(mascotaRepository.findById(mascota1.getId()).isPresent());
-            // cliente2 and mascota2 should still exist
-            assertTrue(clienteRepository.findById(cliente2.getId()).isPresent());
-            assertTrue(mascotaRepository.findById(mascota2.getId()).isPresent());
+            assertFalse(clienteRepository.findById(sinHistorial.getId()).isPresent());
+        }
+
+        @Test
+        @DisplayName("Admin deleting client with existing pets is rejected with 400 Bad Request")
+        void testDeleteClientWithPetsRejected() throws Exception {
+            mockMvc.perform(delete("/api/clientes/" + cliente1.getId())
+                            .header("Authorization", "Bearer " + tokenFor(adminUser)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.detail", containsString("historial")));
+
+            assertTrue(clienteRepository.findById(cliente1.getId()).isPresent());
+            assertTrue(mascotaRepository.findById(mascota1.getId()).isPresent());
+        }
+
+        @Test
+        @DisplayName("Admin deleting client with existing sales is rejected with 400 Bad Request")
+        void testDeleteClientWithSalesRejected() throws Exception {
+            Cliente conVenta = new Cliente();
+            conVenta.setDni("99998888");
+            conVenta.setNombre("Cliente Comprador");
+            conVenta.setTelefono("999988888");
+            conVenta.setEmail("comprador@sirbull.pe");
+            conVenta = clienteRepository.save(conVenta);
+
+            Venta venta = new Venta();
+            venta.setCliente(conVenta);
+            venta.setUsuario(recepUser);
+            venta.setTotal(50.0);
+            venta.setMetodoPago("EFECTIVO");
+            venta.setEstado(VentaEstado.ENTREGADA);
+            ventaRepository.save(venta);
+
+            mockMvc.perform(delete("/api/clientes/" + conVenta.getId())
+                            .header("Authorization", "Bearer " + tokenFor(adminUser)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.detail", containsString("historial")));
+
+            assertTrue(clienteRepository.findById(conVenta.getId()).isPresent());
         }
 
         @Test
@@ -718,14 +803,36 @@ public class ClienteAndMascotaIntegrationTests {
         }
 
         @Test
-        @DisplayName("Listing pets respects pagination parameters skip and limit")
+        @DisplayName("Listing pets respects pagination parameters skip and limit for staff and cliente")
         void testListPetsPagination() throws Exception {
+            for (int i = 2; i <= 4; i++) {
+                Mascota extra = new Mascota();
+                extra.setNombre("MascotaExtra" + i);
+                extra.setEspecie("Canino");
+                extra.setActivo(true);
+                extra.setPropietario(cliente1);
+                mascotaRepository.save(extra);
+            }
+
+            // Total 5 pets: skip=1, limit=2 -> [Michi, MascotaExtra2]
             mockMvc.perform(get("/api/mascotas")
                             .header("Authorization", "Bearer " + tokenFor(adminUser))
                             .param("skip", "1")
-                            .param("limit", "1"))
+                            .param("limit", "2"))
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$", hasSize(1)));
+                    .andExpect(jsonPath("$", hasSize(2)))
+                    .andExpect(jsonPath("$[0].nombre").value("Michi"))
+                    .andExpect(jsonPath("$[1].nombre").value("MascotaExtra2"));
+
+            // Cliente1 owns 4 pets (Bobi, MascotaExtra2, MascotaExtra3, MascotaExtra4): skip=1, limit=2
+            mockMvc.perform(get("/api/mascotas")
+                            .header("Authorization", "Bearer " + tokenFor(clienteUser1))
+                            .param("skip", "1")
+                            .param("limit", "2"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$", hasSize(2)))
+                    .andExpect(jsonPath("$[0].nombre").value("MascotaExtra2"))
+                    .andExpect(jsonPath("$[1].nombre").value("MascotaExtra3"));
         }
     }
 

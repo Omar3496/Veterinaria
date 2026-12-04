@@ -15,7 +15,10 @@ import com.tecsolutions.Veterinaria.model.Proveedor;
 import com.tecsolutions.Veterinaria.repository.CategoriaRepository;
 import com.tecsolutions.Veterinaria.repository.FamiliaRepository;
 import com.tecsolutions.Veterinaria.repository.MarcaRepository;
+import com.tecsolutions.Veterinaria.repository.OffsetPageRequest;
 import com.tecsolutions.Veterinaria.repository.ProveedorRepository;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -63,9 +66,8 @@ public class CatalogoService {
 
     @Transactional(readOnly = true)
     public List<ProveedorDTO> listarProveedores(int skip, int limit) {
-        return proveedorRepository.findAll().stream()
-                .skip(skip)
-                .limit(limit)
+        Pageable pageable = OffsetPageRequest.of(skip, limit, Sort.by("id").ascending());
+        return proveedorRepository.findAll(pageable).getContent().stream()
                 .map(proveedorMapper::toDTO)
                 .toList();
     }

@@ -14,6 +14,7 @@ import com.tecsolutions.Veterinaria.repository.UsuarioRepository;
 import com.tecsolutions.Veterinaria.security.JwtUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -26,17 +27,20 @@ import java.io.File;
 import java.io.FileWriter;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
+import java.util.regex.Pattern;
 
 @Service
 @Transactional
 public class AuthService {
 
     private static final Logger log = LoggerFactory.getLogger(AuthService.class);
+    private static final Pattern SAFE_USERNAME_PATTERN = Pattern.compile("^[a-zA-Z0-9_.-]+$");
 
     private final UsuarioRepository usuarioRepository;
     private final ClienteRepository clienteRepository;
@@ -46,6 +50,7 @@ public class AuthService {
     private final AuditoriaService auditoriaService;
     private final TransactionTemplate transactionTemplate;
     private final UsuarioService usuarioService;
+    private final boolean exposeResetToken;
     private final SecureRandom secureRandom = new SecureRandom();
 
     public AuthService(
@@ -56,7 +61,8 @@ public class AuthService {
             JwtUtil jwtUtil,
             AuditoriaService auditoriaService,
             TransactionTemplate transactionTemplate,
-            UsuarioService usuarioService) {
+            UsuarioService usuarioService,
+            @Value("${app.auth.expose-reset-token:false}") boolean exposeResetToken) {
         this.usuarioRepository = usuarioRepository;
         this.clienteRepository = clienteRepository;
         this.passwordResetTokenRepository = passwordResetTokenRepository;
@@ -65,6 +71,7 @@ public class AuthService {
         this.auditoriaService = auditoriaService;
         this.transactionTemplate = transactionTemplate;
         this.usuarioService = usuarioService;
+        this.exposeResetToken = exposeResetToken;
     }
 
     public TokenDTO login(String usernameOrEmail, String password) {
@@ -131,7 +138,7 @@ public class AuthService {
     private String generateUniqueUsername(String normalizedEmail) {
         int atIndex = normalizedEmail.indexOf('@');
         String localPart = atIndex > 0 ? normalizedEmail.substring(0, atIndex) : normalizedEmail;
-        String base = localPart.replaceAll("[^a-z0-9._-]", "");
+        String base = localPart.replaceAll("[^a-z0-9._-]", "").replaceAll("\\.{2,}", ".");
         if (base.isEmpty()) {
             base = "user";
         }
@@ -147,6 +154,10 @@ public class AuthService {
     public Map<String, String> registrarCliente(RegistroClienteRequestDTO req) {
         if (req.getUsername() == null || req.getUsername().isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Nombre de usuario requerido");
+        }
+        if (!SAFE_USERNAME_PATTERN.matcher(req.getUsername()).matches() || req.getUsername().contains("..")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Nombre de usuario inválido. Solo se permiten letras, números, puntos, guiones y guiones bajos");
         }
         if (req.getPassword() == null || req.getPassword().isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Contraseña requerida");
@@ -220,8 +231,7 @@ public class AuthService {
 
         guardarCorreoReset(usuario, link);
 
-        boolean isDev = !"prod".equalsIgnoreCase(System.getenv("APP_ENV"));
-        if (isDev) {
+        if (exposeResetToken) {
             Map<String, Object> response = new LinkedHashMap<>();
             response.put("detail", "Enlace generado correctamente.");
             response.put("reset_token", token);
@@ -306,8 +316,16 @@ public class AuthService {
             if (!emailsDir.exists()) {
                 emailsDir.mkdirs();
             }
-            String ts = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"));
-            File file = new File(emailsDir, String.format("reset_%s_%s.html", usuario.getUsername(), ts));
+            String ts = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"))
+                    .replaceAll("[^0-9_]", "");
+            long userId = usuario.getId() != null ? usuario.getId() : 0L;
+            File file = new File(emailsDir, String.format("reset_%d_%s.html", userId, ts));
+            Path baseDir = emailsDir.toPath().toAbsolutePath().normalize();
+            Path targetPath = file.toPath().toAbsolutePath().normalize();
+            if (!targetPath.startsWith(baseDir)) {
+                throw new IOException("Ruta de archivo de correo inválida");
+            }
+            String safeUsername = escapeHtml(usuario.getUsername());
             String html = String.format("""
                     <!DOCTYPE html>
                     <html lang="es">
@@ -324,11 +342,22 @@ public class AuthService {
                       </div>
                     </body>
                     </html>
-                    """, usuario.getUsername(), link);
+                    """, safeUsername, link);
             try (FileWriter writer = new FileWriter(file, StandardCharsets.UTF_8)) {
                 writer.write(html);
             }
         } catch (IOException ignored) {
         }
+    }
+
+    private String escapeHtml(String input) {
+        if (input == null) {
+            return "";
+        }
+        return input.replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;")
+                .replace("\"", "&quot;")
+                .replace("'", "&#39;");
     }
 }

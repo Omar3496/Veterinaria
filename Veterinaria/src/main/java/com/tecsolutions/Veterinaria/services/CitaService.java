@@ -6,6 +6,7 @@ import com.tecsolutions.Veterinaria.model.*;
 import com.tecsolutions.Veterinaria.repository.*;
 import static com.tecsolutions.Veterinaria.security.SecurityUtils.isClienteRole;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -109,10 +110,6 @@ public class CitaService {
     }
 
     public CitaDTO agendarCita(CitaDTO dto, String currentUsername, String currentRole) {
-        if (dto.getFechaHora() == null) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "La fecha y hora de la cita es obligatoria");
-        }
-
         Mascota mascota;
         if (isClienteRole(currentRole)) {
             Usuario usuario = usuarioRepository.findByUsername(currentUsername).orElse(null);
@@ -146,25 +143,11 @@ public class CitaService {
             }
         }
 
-        HorarioConfigDTO cfg = configuracionService.obtenerHorarios();
-        int duracion = cfg.getDuracionMin();
-        LocalDateTime minTime = dto.getFechaHora().minusMinutes(duracion - 1);
-        LocalDateTime maxTime = dto.getFechaHora().plusMinutes(duracion);
-
-        List<Cita> conflictCandidates = citaRepository.findByFechaHoraBetweenAndEstadoNot(minTime, maxTime, EstadoCita.CANCELADA);
-        boolean conflict = conflictCandidates.stream().anyMatch(c -> {
-            if (c.getFechaHora().isEqual(maxTime)) {
-                return false;
-            }
-            if (dto.getVeterinarioId() != null) {
-                return c.getVeterinario() != null && c.getVeterinario().getId().equals(dto.getVeterinarioId());
-            }
-            return true;
-        });
-
-        if (conflict) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Ese horario ya está ocupado para el veterinario seleccionado. Elige otra hora.");
-        }
+        Usuario vet = validateAndLockSlot(
+                dto.getFechaHora(),
+                dto.getVeterinarioId(),
+                null,
+                "No puedes agendar una cita en el pasado");
 
         EstadoCita estadoInicial = isClienteRole(currentRole) ? EstadoCita.PENDIENTE : EstadoCita.PROGRAMADA;
 
@@ -175,9 +158,7 @@ public class CitaService {
         cita.setEstado(estadoInicial);
         cita.setMascota(mascota);
 
-        if (dto.getVeterinarioId() != null) {
-            Usuario vet = usuarioRepository.findById(dto.getVeterinarioId())
-                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Veterinario no encontrado"));
+        if (vet != null) {
             cita.setVeterinario(vet);
         }
 
@@ -203,9 +184,8 @@ public class CitaService {
 
     @Transactional(readOnly = true)
     public List<CitaDTO> listarCitas(int skip, int limit) {
-        return citaRepository.findAll().stream()
-                .skip(Math.max(0, skip))
-                .limit(limit > 0 ? limit : 100)
+        Pageable pageable = OffsetPageRequest.of(skip, limit, Sort.by("id").ascending());
+        return citaRepository.findAll(pageable).getContent().stream()
                 .map(citaMapper::toDTO)
                 .toList();
     }
@@ -235,9 +215,8 @@ public class CitaService {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "No existe un perfil de cliente asociado a este usuario");
         }
 
-        return citaRepository.findByMascotaPropietarioIdOrderByFechaHoraDesc(cliente.getId(), Pageable.unpaged()).stream()
-                .skip(Math.max(0, skip))
-                .limit(limit > 0 ? limit : 100)
+        Pageable pageable = OffsetPageRequest.of(skip, limit);
+        return citaRepository.findByMascotaPropietarioIdOrderByFechaHoraDesc(cliente.getId(), pageable).stream()
                 .map(citaMapper::toConMascotaDTO)
                 .toList();
     }
@@ -262,31 +241,12 @@ public class CitaService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "No puedes reprogramar una cita cancelada");
         }
 
-        if (req.getFechaHora() == null) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "La fecha y hora de la cita es obligatoria");
-        }
-
-        HorarioConfigDTO cfg = configuracionService.obtenerHorarios();
-        int duracion = cfg.getDuracionMin();
-        LocalDateTime minTime = req.getFechaHora().minusMinutes(duracion - 1);
-        LocalDateTime maxTime = req.getFechaHora().plusMinutes(duracion);
-
-        List<Cita> conflictCandidates = citaRepository.findByFechaHoraBetweenAndEstadoNot(minTime, maxTime, EstadoCita.CANCELADA);
-        boolean conflict = conflictCandidates.stream()
-                .filter(c -> !c.getId().equals(id))
-                .anyMatch(c -> {
-                    if (c.getFechaHora().isEqual(maxTime)) {
-                        return false;
-                    }
-                    if (dbCita.getVeterinario() != null) {
-                        return c.getVeterinario() != null && c.getVeterinario().getId().equals(dbCita.getVeterinario().getId());
-                    }
-                    return true;
-                });
-
-        if (conflict) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Ese horario ya está ocupado para el veterinario seleccionado. Elige otra hora.");
-        }
+        Long vetId = dbCita.getVeterinario() != null ? dbCita.getVeterinario().getId() : null;
+        validateAndLockSlot(
+                req.getFechaHora(),
+                vetId,
+                id,
+                "No puedes reprogramar una cita a una fecha u hora en el pasado");
 
         dbCita.setFechaHora(req.getFechaHora());
         if (req.getMotivo() != null && !req.getMotivo().isBlank()) {
@@ -357,5 +317,49 @@ public class CitaService {
 
         citaRepository.delete(dbCita);
         return Map.of("detail", "Cita eliminada");
+    }
+
+    private Usuario validateAndLockSlot(
+            LocalDateTime fechaHora,
+            Long veterinarioId,
+            Long excludeCitaId,
+            String pastDateMessage) {
+        if (fechaHora == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "La fecha y hora de la cita es obligatoria");
+        }
+        if (fechaHora.isBefore(LocalDateTime.now())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, pastDateMessage);
+        }
+
+        Usuario vet = null;
+        if (veterinarioId != null) {
+            vet = usuarioRepository.findByIdForUpdate(veterinarioId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Veterinario no encontrado"));
+        }
+
+        HorarioConfigDTO cfg = configuracionService.obtenerHorarios();
+        int duracion = cfg.getDuracionMin();
+        LocalDateTime minTime = fechaHora.minusMinutes(duracion - 1);
+        LocalDateTime maxTime = fechaHora.plusMinutes(duracion);
+
+        // Doctor-level lock serializes assigned slots; unassigned slots check clinic-wide overlap against locked window rows.
+        List<Cita> conflictCandidates = citaRepository.findByFechaHoraBetweenAndEstadoNotForUpdate(
+                minTime, maxTime, EstadoCita.CANCELADA);
+        boolean conflict = conflictCandidates.stream()
+                .filter(c -> excludeCitaId == null || !c.getId().equals(excludeCitaId))
+                .anyMatch(c -> {
+                    if (c.getFechaHora().isEqual(maxTime)) {
+                        return false;
+                    }
+                    if (veterinarioId != null) {
+                        return c.getVeterinario() != null && c.getVeterinario().getId().equals(veterinarioId);
+                    }
+                    return true;
+                });
+
+        if (conflict) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Ese horario ya está ocupado para el veterinario seleccionado. Elige otra hora.");
+        }
+        return vet;
     }
 }

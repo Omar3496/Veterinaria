@@ -22,7 +22,12 @@ import {
   ShoppingBag,
   Pill,
   FlaskConical,
-  Send
+  Send,
+  CreditCard,
+  Smartphone,
+  Banknote,
+  QrCode,
+  Shield
 } from 'lucide-react';
 import Card from '../components/ui/Card';
 import StatusBadge from '../components/ui/StatusBadge';
@@ -48,7 +53,8 @@ const formatDateTime = (value) => {
 
 const citaBadgeStatus = (estado) => {
   switch (estado) {
-    case 'Programada': return 'pendiente';
+    case 'Pendiente': return 'pendiente';
+    case 'Programada': return 'programada';
     case 'Completada': return 'completado';
     case 'Cancelada': return 'cancelado';
     default: return 'pendiente';
@@ -862,6 +868,7 @@ export default function PortalCliente() {
   const [currentPago, setCurrentPago] = useState(null);
   const [selectedMetodo, setSelectedMetodo] = useState(null);
   const [processingPago, setProcessingPago] = useState(false);
+  const [pagoConfig, setPagoConfig] = useState(null);
 
   const navigate = useNavigate();
 
@@ -945,18 +952,20 @@ export default function PortalCliente() {
       
       // Check payment config
       const pagoConfigRes = await api.get('/api/configuracion/pago');
-      const pagoConfig = pagoConfigRes.data;
+      const cfg = pagoConfigRes.data;
+      setPagoConfig(cfg);
       
       // Si el pago es requerido, crear pago y mostrar modal
-      if (pagoConfig && pagoConfig.pago_requerido) {
+      if (cfg && cfg.pago_requerido) {
         try {
-          const metodo = (pagoConfig.metodos && pagoConfig.metodos[0]) || 'YAPE';
+          const metodo = (cfg.metodos && cfg.metodos[0]) || 'YAPE';
           const pagoRes = await api.post(`/api/citas/${citaCreada.id}/pagos`, { metodo });
           setCurrentPago(pagoRes.data);
           setPendingCita(citaCreada);
           setSelectedMetodo(metodo);
           setShowPaymentModal(true);
           setShowCitaModal(false);
+          fetchAll();
         } catch (err) {
           console.error('Error al crear pago', err);
           toast.error('Cita creada, pero no se pudo iniciar el pago: ' + (err.response?.data?.detail || err.message));
@@ -975,19 +984,49 @@ export default function PortalCliente() {
     }
   };
 
+  const handleOpenPagoCita = async (cita) => {
+    try {
+      const cfg = pagoConfig || (await api.get('/api/configuracion/pago')).data;
+      setPagoConfig(cfg);
+      let pago = null;
+      try {
+        const misPagosRes = await api.get('/api/pagos/mios');
+        pago = (misPagosRes.data || []).find((p) => p.cita_id === cita.id && p.estado === 'PENDIENTE') || null;
+      } catch {
+        // fallback a crear un nuevo pago
+      }
+      if (!pago) {
+        const defaultMetodo = (cfg?.metodos && cfg.metodos[0]) || 'YAPE';
+        const pagoRes = await api.post(`/api/citas/${cita.id}/pagos`, { metodo: defaultMetodo });
+        pago = pagoRes.data;
+      }
+      setCurrentPago(pago);
+      setPendingCita(cita);
+      setSelectedMetodo(pago.metodo || (cfg?.metodos && cfg.metodos[0]) || 'YAPE');
+      setShowPaymentModal(true);
+    } catch (err) {
+      console.error('Error al iniciar pago de cita', err);
+      toast.error(err.response?.data?.detail || 'No se pudo iniciar el pago de la cita.');
+    }
+  };
+
   const handleProcessPago = async (pagoId, success = true) => {
     setProcessingPago(true);
     try {
-      const res = await api.post(`/api/pagos/${pagoId}/procesar`, success ? { success: true } : { success: false });
-      toast.success('Pago procesado: ' + res.data.estado);
+      const metodo = selectedMetodo || currentPago?.metodo;
+      const payload = metodo ? { success, metodo } : { success };
+      const res = await api.post(`/api/pagos/${pagoId}/procesar`, payload);
+      if (res.data?.estado === 'COMPLETADO') {
+        toast.success('Pago confirmado. Tu cita ha sido programada.');
+      } else {
+        toast.error('El pago no pudo procesarse. Puedes intentarlo nuevamente.');
+      }
       setShowPaymentModal(false);
       setCurrentPago(null);
       setPendingCita(null);
       fetchAll();
-      setTimeout(() => toast.success(null), 3000);
     } catch (err) {
       toast.error(err.response?.data?.detail || 'Error procesando pago');
-      setTimeout(() => toast.error(null), 3000);
     } finally {
       setProcessingPago(false);
     }
@@ -1048,11 +1087,12 @@ export default function PortalCliente() {
     }
   };
 
-  const citasPendientes = citas.filter((c) => c.estado === 'Programada');
+  const citasPendientes = citas.filter((c) => c.estado === 'Pendiente' || c.estado === 'Programada');
 
   const citasCount = {
     todas: citas.length,
-    Programada: citasPendientes.length,
+    Pendiente: citas.filter((c) => c.estado === 'Pendiente').length,
+    Programada: citas.filter((c) => c.estado === 'Programada').length,
     Completada: citas.filter((c) => c.estado === 'Completada').length,
     Cancelada: citas.filter((c) => c.estado === 'Cancelada').length,
   };
@@ -1067,6 +1107,7 @@ export default function PortalCliente() {
 
   const citaFilterOptions = [
     { key: 'todas', label: 'Todas', count: citasCount.todas, empty: 'Aún no tienes citas. Agenda tu primera atención.' },
+    { key: 'Pendiente', label: 'Pendientes de pago', count: citasCount.Pendiente, empty: 'No tienes citas pendientes de pago.' },
     { key: 'Programada', label: 'Próximas', count: citasCount.Programada, empty: 'No tienes citas próximas programadas.' },
     { key: 'Completada', label: 'Completadas', count: citasCount.Completada, empty: 'Aún no hay citas completadas.' },
     { key: 'Cancelada', label: 'Canceladas', count: citasCount.Cancelada, empty: 'No tienes citas canceladas.' },
@@ -1099,7 +1140,16 @@ export default function PortalCliente() {
       header: 'Acciones',
       accessor: 'acciones',
       render: (item) =>
-        item.estado === 'Programada' ? (
+        item.estado === 'Pendiente' ? (
+          <div className="flex items-center space-x-2">
+            <Button variant="primary" size="sm" onClick={() => handleOpenPagoCita(item)}>
+              Pagar cita
+            </Button>
+            <Button variant="danger" size="sm" onClick={() => setCitaACancelar(item)}>
+              Cancelar
+            </Button>
+          </div>
+        ) : item.estado === 'Programada' ? (
           <div className="flex items-center space-x-2">
             <Button variant="secondary" size="sm" onClick={() => setCitaAReprogramar(item)}>
               Reprogramar
@@ -1654,6 +1704,122 @@ export default function PortalCliente() {
               <Button variant="danger" onClick={handleSolicitarAnulacion} isLoading={loadingAnulacion}>
                 Confirmar Solicitud
               </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      <Modal
+        isOpen={showPaymentModal}
+        onClose={() => setShowPaymentModal(false)}
+        title="Pagar Cita"
+        maxWidth="max-w-md"
+      >
+        {currentPago && (
+          <div className="space-y-5">
+            {pendingCita && (
+              <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="font-bold text-slate-900 text-sm">
+                    {pendingCita.mascota_nombre || mascotas.find((m) => m.id === pendingCita.mascota_id)?.nombre || 'Mascota'}
+                  </p>
+                  {pendingCita.tipo && (
+                    <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-white text-emerald-700 border border-emerald-200">
+                      {pendingCita.tipo}
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-slate-500">
+                  {formatDateTime(pendingCita.fecha_hora)}{pendingCita.motivo ? ` · ${pendingCita.motivo}` : ''}
+                </p>
+              </div>
+            )}
+
+            <div className="flex items-center justify-between p-4 rounded-2xl bg-slate-50 border border-slate-200">
+              <div>
+                <p className="text-[11px] font-bold text-slate-400 uppercase tracking-widest">Monto a pagar</p>
+                <p className="text-2xl font-black text-emerald-700">${Number(currentPago.monto || 0).toFixed(2)}</p>
+              </div>
+              <div className="text-right">
+                <p className="text-[11px] font-bold text-slate-400 uppercase tracking-widest">Referencia</p>
+                <p className="font-mono text-xs font-bold text-slate-700">{currentPago.referencia}</p>
+              </div>
+            </div>
+
+            <div>
+              <p className="text-xs font-bold text-slate-400 uppercase tracking-widest mb-2">Método de pago</p>
+              <div className="grid grid-cols-2 gap-2">
+                {(pagoConfig?.metodos || ['YAPE', 'PLIN', 'TARJETA', 'EFECTIVO']).map((m) => {
+                  const active = (selectedMetodo || currentPago.metodo) === m;
+                  const Icon = m === 'TARJETA' ? CreditCard : m === 'EFECTIVO' ? Banknote : Smartphone;
+                  return (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setSelectedMetodo(m)}
+                      className={`flex items-center gap-2 px-3 py-2.5 rounded-xl border text-xs font-bold transition-colors ${
+                        active
+                          ? 'bg-emerald-50 border-emerald-500 text-emerald-800'
+                          : 'bg-white border-slate-200 text-slate-600 hover:border-emerald-300'
+                      }`}
+                    >
+                      <Icon className="w-4 h-4 shrink-0" />
+                      <span>{m}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {((selectedMetodo || currentPago.metodo) === 'YAPE' || (selectedMetodo || currentPago.metodo) === 'PLIN') && (
+              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 flex items-center gap-4">
+                <div className="w-16 h-16 rounded-xl bg-white border border-slate-200 flex items-center justify-center shrink-0">
+                  <QrCode className="w-10 h-10 text-emerald-700" />
+                </div>
+                <div className="text-xs text-slate-600 space-y-1">
+                  <p className="font-bold text-slate-900">
+                    Escanea o transfiere por {selectedMetodo || currentPago.metodo}
+                  </p>
+                  <p>Número: <span className="font-mono font-bold text-slate-900">999 888 777</span> · Sirbull Pet Clinic</p>
+                  <p className="text-[11px] text-slate-400">Incluye la referencia {currentPago.referencia}</p>
+                </div>
+              </div>
+            )}
+
+            {(selectedMetodo || currentPago.metodo) === 'TARJETA' && (
+              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 flex items-start gap-3 text-xs text-slate-600">
+                <CreditCard className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-bold text-slate-900">Pago simulado con tarjeta</p>
+                  <p className="mt-0.5">Se validará el cargo por ${Number(currentPago.monto || 0).toFixed(2)} con referencia {currentPago.referencia}.</p>
+                </div>
+              </div>
+            )}
+
+            {(selectedMetodo || currentPago.metodo) === 'EFECTIVO' && (
+              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 flex items-start gap-3 text-xs text-slate-600">
+                <Banknote className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-bold text-slate-900">Pago en recepción</p>
+                  <p className="mt-0.5">Presenta tu código de referencia {currentPago.referencia} en caja para completar tu atención.</p>
+                </div>
+              </div>
+            )}
+
+            <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+              <Button variant="secondary" onClick={() => setShowPaymentModal(false)} disabled={processingPago}>
+                Pagar después
+              </Button>
+              <Button
+                variant="primary"
+                onClick={() => handleProcessPago(currentPago.id, true)}
+                isLoading={processingPago}
+              >
+                Confirmar pago
+              </Button>
+            </div>
+            <div className="flex items-center justify-center text-[11px] text-slate-400">
+              <Shield className="w-3.5 h-3.5 mr-1 text-emerald-600" /> Pago verificado · Se emitirá tu comprobante automáticamente
             </div>
           </div>
         )}

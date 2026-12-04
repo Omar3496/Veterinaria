@@ -26,18 +26,6 @@ const TIPO_MOVIMIENTOS = ['INGRESO', 'VENTA', 'AJUSTE', 'CAMBIO_ALMACEN', 'ANULA
 const MONEDAS = ['SOL', 'USD']
 const TIPOS_COMPROBANTE = ['Factura', 'Boleta']
 
-const AUTO_CATEGORIAS = [
-  { nombre: 'Alimento para Perros', keywords: ['dogchow', 'dog', 'croqueta', 'pedigree', 'raza', 'labrador', 'comida seca', 'humeda', 'sobres', 'lata', 'premium'] },
-  { nombre: 'Alimento para Gatos', keywords: ['gato', 'whiskas', 'cat'] },
-  { nombre: 'Golosinas y Snacks', keywords: ['snack', 'premio', 'bocadito', 'galleta'] },
-  { nombre: 'Higiene y Aseo', keywords: ['champu', 'jabon', 'shampoo', 'cepillo', 'peine'] },
-  { nombre: 'Farmacia y Vacunas', keywords: ['vacuna', 'antibiotico', 'analgesico', 'jeringa', 'antipulgas', 'garrapatas', 'desparasitante', 'amoxicilina'] },
-  { nombre: 'Juguetes', keywords: ['pelota', 'hueso', 'cuerda', 'mordedor', 'juguete'] },
-  { nombre: 'Accesorios', keywords: ['correa', 'collar', 'arnes', 'cama', 'manta', 'colchon'] },
-  { nombre: 'Otros', keywords: [] },
-]
-const AUTO_MARCAS = ['DogChow', 'Purina', 'Pro Plan', 'Royal Canin', "Hill's", 'Pedigree', 'Whiskas', 'Optimum', 'NexGard', 'Bravecto', 'Advantage', 'Kong']
-
 const SECCIONES_CATALOGO = [
   { tipo: 'categorias', titulo: 'Categorías', color: 'indigo' },
   { tipo: 'familias', titulo: 'Familias', color: 'emerald' },
@@ -88,9 +76,6 @@ export default function Inventario() {
   const [movFiltro, setMovFiltro] = useState({ producto_id: '', tipo: '' })
   const [almacenFiltro, setAlmacenFiltro] = useState('Todos')
   const [clasifDraft, setClasifDraft] = useState({})
-  const catCache = {}
-  const famCache = {}
-  const marCache = {}
 
   const fetchProductos = async () => {
     const res = await api.get('/api/productos')
@@ -386,25 +371,6 @@ export default function Inventario() {
   const clasifSel = (id) => clasifDraft[id] || { categoria_id: '', familia_id: '', marca_id: '' }
   const setClasif = (id, key, value) => setClasifDraft(d => ({ ...d, [id]: { ...(d[id] || {}), [key]: value } }))
 
-  const asegurarEntidad = async (tipo, nombre) => {
-    const cache = { categorias: catCache, familias: famCache, marcas: marCache }[tipo]
-    if (cache[nombre]) return cache[nombre]
-    const listas = { categorias, familias, marcas }
-    const found = listas[tipo].find(x => x.nombre.toLowerCase() === nombre.toLowerCase())
-    if (found) { cache[nombre] = found.id; return found.id }
-    try {
-      const res = await api.post(`/api/${tipo}`, { nombre })
-      cache[nombre] = res.data.id
-      refreshCatalogo()
-      return res.data.id
-    } catch (err) {
-      const res = await api.get(`/api/${tipo}`)
-      const item = res.data.find(x => x.nombre.toLowerCase() === nombre.toLowerCase())
-      if (item) { cache[nombre] = item.id; return item.id }
-      throw err
-    }
-  }
-
   const payloadClasificacion = (p, extra) => ({
     sku: p.sku,
     nombre: p.nombre,
@@ -440,22 +406,14 @@ export default function Inventario() {
 
   const autoClasificar = async () => {
     if (!window.confirm('¿Clasificar automáticamente todos los productos según su nombre?')) return
-    let ok = 0
-    for (const p of productos) {
-      const n = (p.nombre || '').toLowerCase()
-      const cat = AUTO_CATEGORIAS.find(c => c.keywords.some(k => n.includes(k)))
-      if (!cat) continue
-      try {
-        const categoria_id = await asegurarEntidad('categorias', cat.nombre)
-        const familia_id = await asegurarEntidad('familias', cat.nombre)
-        const marcaNombre = AUTO_MARCAS.find(m => n.includes(m.toLowerCase()))
-        const marca_id = marcaNombre ? await asegurarEntidad('marcas', marcaNombre) : p.marca_id
-        await api.put(`/api/productos/${p.id}`, payloadClasificacion(p, { categoria_id, familia_id, marca_id: marca_id || null }))
-        ok++
-      } catch (_e) { /* se omite y se sigue */ }
+    try {
+      const res = await api.post('/api/productos/auto-clasificar')
+      const ok = res.data?.clasificados ?? 0
+      await Promise.all([fetchProductos(), fetchCategorias(), fetchFamilias(), fetchMarcas()])
+      toast.success(ok > 0 ? `${ok} productos clasificados` : (res.data?.detail || "No se encontraron productos por clasificar"))
+    } catch (err) {
+      toast.error(err.response?.data?.detail || "Error al auto-clasificar productos")
     }
-    await Promise.all([fetchProductos(), fetchCategorias(), fetchFamilias(), fetchMarcas()])
-    toast.success(ok > 0 ? `${ok} productos clasificados` : "No se encontraron productos por clasificar")
   }
 
   const almacenBadge = (estado) => {

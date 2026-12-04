@@ -22,8 +22,7 @@ public class PagoService {
     private final CitaRepository citaRepository;
     private final ClienteRepository clienteRepository;
     private final UsuarioRepository usuarioRepository;
-    private final ComprobanteSeqRepository comprobanteSeqRepository;
-    private final VentaRepository ventaRepository;
+    private final ComprobanteService comprobanteService;
     private final ConfiguracionService configuracionService;
     private final PagoMapper pagoMapper;
 
@@ -32,16 +31,14 @@ public class PagoService {
             CitaRepository citaRepository,
             ClienteRepository clienteRepository,
             UsuarioRepository usuarioRepository,
-            ComprobanteSeqRepository comprobanteSeqRepository,
-            VentaRepository ventaRepository,
+            ComprobanteService comprobanteService,
             ConfiguracionService configuracionService,
             PagoMapper pagoMapper) {
         this.pagoRepository = pagoRepository;
         this.citaRepository = citaRepository;
         this.clienteRepository = clienteRepository;
         this.usuarioRepository = usuarioRepository;
-        this.comprobanteSeqRepository = comprobanteSeqRepository;
-        this.ventaRepository = ventaRepository;
+        this.comprobanteService = comprobanteService;
         this.configuracionService = configuracionService;
         this.pagoMapper = pagoMapper;
     }
@@ -61,7 +58,10 @@ public class PagoService {
 
         Map<String, Object> cfg = configuracionService.obtenerConfigPago();
 
-        Double monto = (dto != null) ? dto.getMonto() : null;
+        Double monto = (!isClienteRole(currentRole) && dto != null) ? dto.getMonto() : null;
+        if (monto != null && monto <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "El monto debe ser mayor a cero");
+        }
         if (monto == null) {
             if ("Examen auxiliar".equalsIgnoreCase(dbCita.getTipo()) && dbCita.getExamenAuxiliar() != null) {
                 monto = dbCita.getExamenAuxiliar().getPrecio();
@@ -79,18 +79,7 @@ public class PagoService {
             }
         }
 
-        String metodo = (dto != null && dto.getMetodo() != null && !dto.getMetodo().isBlank())
-                ? dto.getMetodo().toUpperCase() : "YAPE";
-
-        @SuppressWarnings("unchecked")
-        List<?> metodosCfg = (List<?>) cfg.get("metodos");
-        boolean metodoValido = metodosCfg != null && metodosCfg.stream()
-                .anyMatch(m -> m != null && m.toString().equalsIgnoreCase(metodo));
-
-        if (!metodoValido) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "Método de pago no soportado: " + (dto != null ? dto.getMetodo() : ""));
-        }
+        String metodo = resolveValidatedMetodo(dto != null ? dto.getMetodo() : null, cfg, "YAPE");
 
         String tipoComprobante = (dto != null && dto.getTipoComprobante() != null && !dto.getTipoComprobante().isBlank())
                 ? dto.getTipoComprobante() : "Boleta";
@@ -124,6 +113,15 @@ public class PagoService {
                     || !dbPago.getCita().getMascota().getPropietario().getId().equals(cliente.getId())) {
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN, "No tienes permiso para procesar este pago");
             }
+        }
+
+        if ("COMPLETADO".equalsIgnoreCase(dbPago.getEstado())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "El pago ya se encuentra completado");
+        }
+
+        if (resultado != null && resultado.get("metodo") instanceof String metodoStr && !metodoStr.isBlank()) {
+            Map<String, Object> cfg = configuracionService.obtenerConfigPago();
+            dbPago.setMetodo(resolveValidatedMetodo(metodoStr, cfg, dbPago.getMetodo()));
         }
 
         boolean success = false;
@@ -168,26 +166,7 @@ public class PagoService {
             }
 
             String serie = "Factura".equalsIgnoreCase(tipoComprobante) ? "FA64" : "BA64";
-            ComprobanteSeq fila = comprobanteSeqRepository.findBySerie(serie).orElse(null);
-            if (fila == null) {
-                int ultimo = 0;
-                for (Venta v : ventaRepository.findBySerie(serie)) {
-                    if (v.getNumero() != null && v.getNumero().matches("\\d+")) {
-                        ultimo = Math.max(ultimo, Integer.parseInt(v.getNumero()));
-                    }
-                }
-                for (Pago p : pagoRepository.findBySerie(serie)) {
-                    if (p.getNumero() != null && p.getNumero().matches("\\d+")) {
-                        ultimo = Math.max(ultimo, Integer.parseInt(p.getNumero()));
-                    }
-                }
-                fila = new ComprobanteSeq(null, serie, ultimo);
-                comprobanteSeqRepository.saveAndFlush(fila);
-            }
-
-            fila.setUltimoNumero(fila.getUltimoNumero() + 1);
-            comprobanteSeqRepository.save(fila);
-            String numero = String.format("%010d", fila.getUltimoNumero());
+            String numero = comprobanteService.siguienteNumero(serie);
 
             dbPago.setTipoComprobante(tipoComprobante);
             dbPago.setDocumentoFiscal(documentoFiscal);
@@ -221,5 +200,18 @@ public class PagoService {
         return pagoRepository.findByCitaIdInOrderByFechaDesc(citaIds).stream()
                 .map(pagoMapper::toDTO)
                 .toList();
+    }
+
+    private String resolveValidatedMetodo(String rawMetodo, Map<String, Object> cfg, String defaultMetodo) {
+        String metodo = (rawMetodo != null && !rawMetodo.isBlank()) ? rawMetodo.toUpperCase() : defaultMetodo;
+        @SuppressWarnings("unchecked")
+        List<?> metodosCfg = (List<?>) cfg.get("metodos");
+        boolean metodoValido = metodosCfg != null && metodosCfg.stream()
+                .anyMatch(m -> m != null && m.toString().equalsIgnoreCase(metodo));
+        if (!metodoValido) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Método de pago no soportado: " + (rawMetodo != null ? rawMetodo : ""));
+        }
+        return metodo;
     }
 }

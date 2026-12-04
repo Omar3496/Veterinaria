@@ -5,8 +5,15 @@ import com.tecsolutions.Veterinaria.mapper.ClienteMapper;
 import com.tecsolutions.Veterinaria.model.Cliente;
 import com.tecsolutions.Veterinaria.model.RolEnum;
 import com.tecsolutions.Veterinaria.model.Usuario;
+import com.tecsolutions.Veterinaria.repository.CitaRepository;
 import com.tecsolutions.Veterinaria.repository.ClienteRepository;
+import com.tecsolutions.Veterinaria.repository.ConsultaRepository;
+import com.tecsolutions.Veterinaria.repository.MascotaRepository;
+import com.tecsolutions.Veterinaria.repository.OffsetPageRequest;
 import com.tecsolutions.Veterinaria.repository.UsuarioRepository;
+import com.tecsolutions.Veterinaria.repository.VentaRepository;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -22,6 +29,10 @@ public class ClienteService {
 
     private final ClienteRepository clienteRepository;
     private final UsuarioRepository usuarioRepository;
+    private final MascotaRepository mascotaRepository;
+    private final CitaRepository citaRepository;
+    private final ConsultaRepository consultaRepository;
+    private final VentaRepository ventaRepository;
     private final ClienteMapper clienteMapper;
     private final PasswordEncoder passwordEncoder;
     private final UsuarioService usuarioService;
@@ -29,11 +40,19 @@ public class ClienteService {
     public ClienteService(
             ClienteRepository clienteRepository,
             UsuarioRepository usuarioRepository,
+            MascotaRepository mascotaRepository,
+            CitaRepository citaRepository,
+            ConsultaRepository consultaRepository,
+            VentaRepository ventaRepository,
             ClienteMapper clienteMapper,
             PasswordEncoder passwordEncoder,
             UsuarioService usuarioService) {
         this.clienteRepository = clienteRepository;
         this.usuarioRepository = usuarioRepository;
+        this.mascotaRepository = mascotaRepository;
+        this.citaRepository = citaRepository;
+        this.consultaRepository = consultaRepository;
+        this.ventaRepository = ventaRepository;
         this.clienteMapper = clienteMapper;
         this.passwordEncoder = passwordEncoder;
         this.usuarioService = usuarioService;
@@ -41,9 +60,8 @@ public class ClienteService {
 
     @Transactional(readOnly = true)
     public List<ClienteDTO> listarClientes(int skip, int limit) {
-        return clienteRepository.findAll().stream()
-                .skip(Math.max(0, skip))
-                .limit(limit > 0 ? limit : 100)
+        Pageable pageable = OffsetPageRequest.of(skip, limit, Sort.by("id").ascending());
+        return clienteRepository.findAll(pageable).getContent().stream()
                 .map(clienteMapper::toDTO)
                 .toList();
     }
@@ -111,6 +129,17 @@ public class ClienteService {
                         HttpStatus.NOT_FOUND,
                         "Cliente no encontrado"
                 ));
+
+        boolean tieneHistorial = mascotaRepository.existsByPropietarioId(id)
+                || citaRepository.existsByMascotaPropietarioId(id)
+                || consultaRepository.existsByMascotaPropietarioId(id)
+                || ventaRepository.existsByClienteId(id);
+        if (tieneHistorial) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "No se puede eliminar un cliente con historial de mascotas, citas, consultas o ventas"
+            );
+        }
 
         clienteRepository.delete(cliente);
         return Map.of("detail", "Cliente eliminado");

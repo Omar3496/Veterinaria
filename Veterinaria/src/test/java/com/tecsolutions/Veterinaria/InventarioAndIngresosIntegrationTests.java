@@ -371,6 +371,66 @@ public class InventarioAndIngresosIntegrationTests {
                     .andExpect(jsonPath("$[0].nombre").value("Shampoo Hipoalergénico"))
                     .andExpect(jsonPath("$[0].precio").value(35.5));
         }
+
+        @Test
+        @DisplayName("GET /api/productos and GET /api/proveedores paginate via SQL LIMIT/OFFSET with arbitrary skip and limit")
+        void publicCatalogAndProveedoresPagination() throws Exception {
+            for (int i = 1; i <= 5; i++) {
+                Producto p = new Producto();
+                p.setSku("2026010" + i);
+                p.setNombre("Producto " + i);
+                p.setPrecio(10.0 * i);
+                p.setStock(10);
+                productoRepository.save(p);
+            }
+
+            // Non-multiple skip=1, limit=2
+            mockMvc.perform(get("/api/productos")
+                            .param("skip", "1")
+                            .param("limit", "2"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$", hasSize(2)))
+                    .andExpect(jsonPath("$[0].sku").value("20260102"))
+                    .andExpect(jsonPath("$[1].sku").value("20260103"));
+
+            // Tail slice skip=3, limit=2
+            mockMvc.perform(get("/api/productos")
+                            .param("skip", "3")
+                            .param("limit", "2"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$", hasSize(2)))
+                    .andExpect(jsonPath("$[0].sku").value("20260104"))
+                    .andExpect(jsonPath("$[1].sku").value("20260105"));
+
+            // Negative skip clamped to 0 instead of throwing 500
+            mockMvc.perform(get("/api/productos")
+                            .param("skip", "-1")
+                            .param("limit", "2"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$", hasSize(2)))
+                    .andExpect(jsonPath("$[0].sku").value("20260101"));
+
+            // Proveedores pagination
+            for (int i = 1; i <= 3; i++) {
+                proveedorRepository.save(new Proveedor(null, "2010000000" + i, "Proveedor " + i, "Contacto", "999", "Lima", "p" + i + "@test.pe", "SOL", null, null));
+            }
+            String recepToken = tokenFor(recepUser);
+            mockMvc.perform(get("/api/proveedores")
+                            .header("Authorization", "Bearer " + recepToken)
+                            .param("skip", "1")
+                            .param("limit", "1"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$", hasSize(1)))
+                    .andExpect(jsonPath("$[0].razon_social").value("Proveedor 2"));
+
+            mockMvc.perform(get("/api/proveedores")
+                            .header("Authorization", "Bearer " + recepToken)
+                            .param("skip", "-1")
+                            .param("limit", "2"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$", hasSize(2)))
+                    .andExpect(jsonPath("$[0].razon_social").value("Proveedor 1"));
+        }
     }
 
     @Nested
@@ -487,6 +547,40 @@ public class InventarioAndIngresosIntegrationTests {
                             .header("Authorization", "Bearer " + adminToken))
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.detail").value("Stock insuficiente"));
+        }
+
+        @Test
+        @DisplayName("PUT /api/productos/{id}/stock rejects negative or zero cantidad with 400 Bad Request")
+        void rejectNegativeAndZeroStockAdjustments() throws Exception {
+            String adminToken = tokenFor(adminUser);
+
+            Producto p = new Producto();
+            p.setSku("20260051");
+            p.setNombre("Jeringa 5ml");
+            p.setPrecio(2.0);
+            p.setStock(10);
+            p.setEstadoAlmacen(EstadoAlmacen.DISPONIBLE);
+            p = productoRepository.save(p);
+            stockAlmacenRepository.save(new StockAlmacen(null, p, "Disponible", 10));
+
+            mockMvc.perform(put("/api/productos/" + p.getId() + "/stock?cantidad=-5&operacion=sumar")
+                            .header("Authorization", "Bearer " + adminToken))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.detail").value("La cantidad debe ser mayor a 0"));
+
+            mockMvc.perform(put("/api/productos/" + p.getId() + "/stock?cantidad=-3&operacion=restar")
+                            .header("Authorization", "Bearer " + adminToken))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.detail").value("La cantidad debe ser mayor a 0"));
+
+            mockMvc.perform(put("/api/productos/" + p.getId() + "/stock?cantidad=0&operacion=sumar")
+                            .header("Authorization", "Bearer " + adminToken))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.detail").value("La cantidad debe ser mayor a 0"));
+
+            Producto unchanged = productoRepository.findById(p.getId()).orElseThrow();
+            assertEquals(10, unchanged.getStock());
+            assertEquals(0, movimientoStockRepository.count());
         }
     }
 
@@ -785,6 +879,111 @@ public class InventarioAndIngresosIntegrationTests {
                             .header("Authorization", "Bearer " + clienteToken))
                     .andExpect(status().isForbidden())
                     .andExpect(jsonPath("$.detail").value("No tienes permisos suficientes para realizar esta acción"));
+        }
+    }
+
+    @Nested
+    @DisplayName("10. Batch Product Auto-Classification Tests")
+    class AutoClasificarTests {
+
+        @Test
+        @DisplayName("POST /api/productos/auto-clasificar classifies matching products, reuses/creates taxonomies, and is idempotent")
+        void autoClasificarCategorizesAndCreatesTaxonomiesAtomically() throws Exception {
+            String adminToken = tokenFor(adminUser);
+
+            Categoria existingCat = categoriaRepository.save(new Categoria(null, "Alimento para Perros", null));
+            Categoria customCat = categoriaRepository.save(new Categoria(null, "CustomCat", null));
+            Familia customFam = familiaRepository.save(new Familia(null, "CustomFam", null));
+            Marca customMarca = marcaRepository.save(new Marca(null, "CustomBrand", null));
+
+            Producto p1 = new Producto();
+            p1.setSku("20261001");
+            p1.setNombre("Croqueta DogChow Adulto 15kg");
+            p1.setPrecio(85.0);
+            p1.setStock(10);
+            p1 = productoRepository.save(p1);
+
+            Producto p2 = new Producto();
+            p2.setSku("20261002");
+            p2.setNombre("Champú Antipulgas NexGard");
+            p2.setPrecio(45.0);
+            p2.setStock(5);
+            p2 = productoRepository.save(p2);
+
+            Producto p3 = new Producto();
+            p3.setSku("20261003");
+            p3.setNombre("Vacuna Antirrábica");
+            p3.setPrecio(60.0);
+            p3.setStock(8);
+            p3 = productoRepository.save(p3);
+
+            Producto p4 = new Producto();
+            p4.setSku("20261004");
+            p4.setNombre("Artículo Genérico Sin Match");
+            p4.setPrecio(12.0);
+            p4.setStock(3);
+            p4 = productoRepository.save(p4);
+
+            Producto p5 = new Producto();
+            p5.setSku("20261005");
+            p5.setNombre("Croqueta Pedigree");
+            p5.setPrecio(50.0);
+            p5.setStock(4);
+            p5.setCategoria(customCat);
+            p5.setFamilia(customFam);
+            p5.setMarca(customMarca);
+            p5 = productoRepository.save(p5);
+
+            mockMvc.perform(post("/api/productos/auto-clasificar")
+                            .header("Authorization", "Bearer " + adminToken))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.clasificados").value(3))
+                    .andExpect(jsonPath("$.detail").value("3 productos clasificados"));
+
+            Producto saved1 = productoRepository.findById(p1.getId()).orElseThrow();
+            assertEquals(existingCat.getId(), saved1.getCategoria().getId());
+            assertEquals("Alimento para Perros", saved1.getFamilia().getNombre());
+            assertEquals("DogChow", saved1.getMarca().getNombre());
+
+            Producto saved2 = productoRepository.findById(p2.getId()).orElseThrow();
+            assertEquals("Higiene y Aseo", saved2.getCategoria().getNombre());
+            assertEquals("Higiene y Aseo", saved2.getFamilia().getNombre());
+            assertEquals("NexGard", saved2.getMarca().getNombre());
+
+            Producto saved3 = productoRepository.findById(p3.getId()).orElseThrow();
+            assertEquals("Farmacia y Vacunas", saved3.getCategoria().getNombre());
+            assertEquals("Farmacia y Vacunas", saved3.getFamilia().getNombre());
+            assertNull(saved3.getMarca());
+
+            Producto saved4 = productoRepository.findById(p4.getId()).orElseThrow();
+            assertNull(saved4.getCategoria());
+            assertNull(saved4.getFamilia());
+            assertNull(saved4.getMarca());
+
+            Producto saved5 = productoRepository.findById(p5.getId()).orElseThrow();
+            assertEquals("CustomCat", saved5.getCategoria().getNombre());
+            assertEquals("CustomFam", saved5.getFamilia().getNombre());
+            assertEquals("CustomBrand", saved5.getMarca().getNombre());
+
+            // Second invocation is idempotent (0 newly classified)
+            mockMvc.perform(post("/api/productos/auto-clasificar")
+                            .header("Authorization", "Bearer " + adminToken))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.clasificados").value(0));
+        }
+
+        @Test
+        @DisplayName("POST /api/productos/auto-clasificar requires Administrador role (401/403 for others)")
+        void autoClasificarEnforcesRbac() throws Exception {
+            mockMvc.perform(post("/api/productos/auto-clasificar"))
+                    .andExpect(status().isUnauthorized());
+
+            for (Usuario nonAdmin : List.of(clienteUser, recepUser, vetUser)) {
+                mockMvc.perform(post("/api/productos/auto-clasificar")
+                                .header("Authorization", "Bearer " + tokenFor(nonAdmin)))
+                        .andExpect(status().isForbidden())
+                        .andExpect(jsonPath("$.detail").value("No tienes permisos suficientes para realizar esta acción"));
+            }
         }
     }
 }

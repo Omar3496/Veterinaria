@@ -13,6 +13,8 @@ import java.util.Optional;
 @Repository
 public interface MascotaRepository extends JpaRepository<Mascota, Long> {
     List<Mascota> findByPropietarioId(Long clienteId);
+    List<Mascota> findByPropietarioId(Long clienteId, Pageable pageable);
+    boolean existsByPropietarioId(Long clienteId);
     List<Mascota> findByPropietarioUsuarioId(Long usuarioId, Pageable pageable);
     Optional<Mascota> findByIdAndPropietarioId(Long id, Long clienteId);
 
@@ -21,4 +23,7 @@ public interface MascotaRepository extends JpaRepository<Mascota, Long> {
 
     @Query("SELECT m FROM Mascota m WHERE m.fechaNacimiento = (SELECT MIN(m2.fechaNacimiento) FROM Mascota m2 WHERE m2.fechaNacimiento IS NOT NULL)")
     List<Mascota> obtenerMascotaMasLongeva();
+
+    @Query("SELECT LOWER(TRIM(m.especie)), COUNT(m) FROM Mascota m GROUP BY LOWER(TRIM(m.especie))")
+    List<Object[]> countMascotasByEspecieNormalized();
 }

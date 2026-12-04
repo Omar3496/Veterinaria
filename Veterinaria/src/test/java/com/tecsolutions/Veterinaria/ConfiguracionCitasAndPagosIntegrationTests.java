@@ -23,6 +23,12 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.hamcrest.Matchers.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -569,6 +575,79 @@ public class ConfiguracionCitasAndPagosIntegrationTests {
                             "Sospecha renal".equals(o.getObservaciones()));
             assertTrue(created, "OrdenExamen should have been automatically created");
         }
+
+        @Test
+        @DisplayName("Scheduling appointment in the past is rejected with 400 Bad Request")
+        void testBookingPastDateRejected() throws Exception {
+            LocalDateTime pastDate = LocalDateTime.now().minusHours(2).withSecond(0).withNano(0);
+            CitaDTO pastBooking = CitaDTO.builder()
+                    .mascotaId(mascota1.getId())
+                    .veterinarioId(vetUser.getId())
+                    .fechaHora(pastDate)
+                    .motivo("Cita en el pasado")
+                    .build();
+
+            mockMvc.perform(post("/api/citas")
+                            .header("Authorization", "Bearer " + tokenFor(recepUser))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(pastBooking)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.detail", containsString("pasado")));
+        }
+
+        @Test
+        @DisplayName("Concurrent bookings for same doctor and overlapping slot allow only one success and reject others with 409")
+        void testConcurrentDoctorBookingPreventsDoubleBooking() throws Exception {
+            LocalDateTime slot = LocalDateTime.now().plusDays(6).withHour(11).withMinute(0).withSecond(0).withNano(0);
+            int threads = 6;
+            ExecutorService executor = Executors.newFixedThreadPool(threads);
+            CountDownLatch ready = new CountDownLatch(threads);
+            CountDownLatch start = new CountDownLatch(1);
+
+            List<Callable<Integer>> tasks = new java.util.ArrayList<>();
+            for (int i = 0; i < threads; i++) {
+                final int idx = i;
+                tasks.add(() -> {
+                    CitaDTO req = CitaDTO.builder()
+                            .mascotaId((idx % 2 == 0) ? mascota1.getId() : mascota2.getId())
+                            .veterinarioId(vetUser.getId())
+                            .fechaHora(slot.plusMinutes((idx % 3) * 10L)) // 11:00, 11:10, 11:20 (all overlap 30-min window)
+                            .motivo("Reserva concurrente " + idx)
+                            .build();
+                    String payload = objectMapper.writeValueAsString(req);
+                    String token = tokenFor(recepUser);
+
+                    ready.countDown();
+                    start.await(5, TimeUnit.SECONDS);
+
+                    return mockMvc.perform(post("/api/citas")
+                                    .header("Authorization", "Bearer " + token)
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content(payload))
+                            .andReturn()
+                            .getResponse()
+                            .getStatus();
+                });
+            }
+
+            List<Future<Integer>> futures = tasks.stream().map(executor::submit).toList();
+            assertTrue(ready.await(5, TimeUnit.SECONDS));
+            start.countDown();
+
+            List<Integer> statuses = new java.util.ArrayList<>();
+            for (Future<Integer> f : futures) {
+                statuses.add(f.get(15, TimeUnit.SECONDS));
+            }
+            executor.shutdown();
+            assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
+
+            long okCount = statuses.stream().filter(s -> s == 200).count();
+            long conflictCount = statuses.stream().filter(s -> s == 409).count();
+
+            assertEquals(1, okCount, "Expected exactly 1 successful booking, got statuses: " + statuses);
+            assertEquals(threads - 1, conflictCount, "Expected remaining bookings to return 409, got statuses: " + statuses);
+            assertEquals(1, citaRepository.count());
+        }
     }
 
     @Nested
@@ -621,6 +700,55 @@ public class ConfiguracionCitasAndPagosIntegrationTests {
                             .content(objectMapper.writeValueAsString(validReq)))
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.detail", containsString("No puedes reprogramar una cita cancelada")));
+        }
+
+        @Test
+        @DisplayName("Rescheduling appointment to a past date is rejected with 400 Bad Request")
+        void testReschedulePastDateRejected() throws Exception {
+            LocalDateTime futureSlot = LocalDateTime.now().plusDays(5).withHour(12).withMinute(0).withSecond(0).withNano(0);
+            Cita cita = citaRepository.save(new Cita(null, futureSlot, "Consulta", "Consulta médica", EstadoCita.PROGRAMADA, null, mascota1, vetUser, null, null));
+
+            ReprogramarCitaRequestDTO pastReq = ReprogramarCitaRequestDTO.builder()
+                    .fechaHora(LocalDateTime.now().minusHours(1).withSecond(0).withNano(0))
+                    .motivo("Mover al pasado")
+                    .build();
+
+            mockMvc.perform(put("/api/citas/" + cita.getId() + "/reprogramar")
+                            .header("Authorization", "Bearer " + tokenFor(clienteUser1))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(pastReq)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.detail", containsString("pasado")));
+        }
+
+        @Test
+        @DisplayName("GET /api/citas and GET /api/citas/mias paginate with arbitrary skip and limit")
+        void testListCitasAndCitasMiasPagination() throws Exception {
+            LocalDateTime base = LocalDateTime.now().plusDays(10).withHour(9).withMinute(0).withSecond(0).withNano(0);
+            for (int i = 0; i < 4; i++) {
+                citaRepository.save(new Cita(null, base.plusHours(i), "Cita " + (i + 1), "Consulta médica", EstadoCita.PROGRAMADA, null, mascota1, vetUser, null, null));
+            }
+            citaRepository.save(new Cita(null, base.plusHours(5), "Cita Otra", "Consulta médica", EstadoCita.PROGRAMADA, null, mascota2, vetUser, null, null));
+
+            // Staff listing all 5 citas: skip=1, limit=2 -> Cita 2, Cita 3
+            mockMvc.perform(get("/api/citas")
+                            .header("Authorization", "Bearer " + tokenFor(adminUser))
+                            .param("skip", "1")
+                            .param("limit", "2"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$", hasSize(2)))
+                    .andExpect(jsonPath("$[0].motivo", is("Cita 2")))
+                    .andExpect(jsonPath("$[1].motivo", is("Cita 3")));
+
+            // Cliente1 listing own 4 citas ordered by fechaHora DESC: skip=1, limit=2 -> Cita 3, Cita 2
+            mockMvc.perform(get("/api/citas/mias")
+                            .header("Authorization", "Bearer " + tokenFor(clienteUser1))
+                            .param("skip", "1")
+                            .param("limit", "2"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$", hasSize(2)))
+                    .andExpect(jsonPath("$[0].motivo", is("Cita 3")))
+                    .andExpect(jsonPath("$[1].motivo", is("Cita 2")));
         }
 
         @Test
@@ -880,6 +1008,130 @@ public class ConfiguracionCitasAndPagosIntegrationTests {
             Cita unchangedCita = citaRepository.findById(citaFail.getId()).orElse(null);
             assertNotNull(unchangedCita);
             assertEquals(EstadoCita.PENDIENTE, unchangedCita.getEstado());
+        }
+
+        @Test
+        @DisplayName("Cliente cannot override appointment fee via monto; tariff and exam price are authoritative")
+        void testClienteCannotOverridePagoMonto() throws Exception {
+            LocalDateTime t = LocalDateTime.now().plusDays(6).withHour(9).withMinute(0).withSecond(0).withNano(0);
+            Cita vacunaCita = citaRepository.save(new Cita(null, t, "Vacuna", "Vacunación", EstadoCita.PENDIENTE, null, mascota1, null, null, null));
+
+            PagoCreateDTO tamperedTariffReq = PagoCreateDTO.builder()
+                    .metodo("YAPE")
+                    .monto(0.01)
+                    .tipoComprobante("Boleta")
+                    .build();
+
+            mockMvc.perform(post("/api/citas/" + vacunaCita.getId() + "/pagos")
+                            .header("Authorization", "Bearer " + tokenFor(clienteUser1))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(tamperedTariffReq)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.monto", is(35.0)));
+
+            ExamenAuxiliar examen = examenAuxiliarRepository.save(new ExamenAuxiliar(null, "Ecografía abdominal", "Imagen", 85.0, "30 min", true));
+            Cita examenCita = citaRepository.save(new Cita(null, t.plusHours(1), "Control eco", "Examen auxiliar", EstadoCita.PENDIENTE, null, mascota1, null, examen, null));
+
+            PagoCreateDTO tamperedExamReq = PagoCreateDTO.builder()
+                    .metodo("PLIN")
+                    .monto(-25.0)
+                    .tipoComprobante("Boleta")
+                    .build();
+
+            mockMvc.perform(post("/api/citas/" + examenCita.getId() + "/pagos")
+                            .header("Authorization", "Bearer " + tokenFor(clienteUser1))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(tamperedExamReq)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.monto", is(85.0)));
+
+            // Staff custom positive amount remains allowed
+            PagoCreateDTO staffCustomReq = PagoCreateDTO.builder()
+                    .metodo("EFECTIVO")
+                    .monto(50.0)
+                    .tipoComprobante("Boleta")
+                    .build();
+
+            mockMvc.perform(post("/api/citas/" + vacunaCita.getId() + "/pagos")
+                            .header("Authorization", "Bearer " + tokenFor(adminUser))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(staffCustomReq)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.monto", is(50.0)));
+        }
+
+        @Test
+        @DisplayName("Processing an already COMPLETADO payment returns 400 without incrementing ComprobanteSeq")
+        void testProcesarPagoIdempotencyRejectsCompletedPayment() throws Exception {
+            LocalDateTime t = LocalDateTime.now().plusDays(7).withHour(11).withMinute(0).withSecond(0).withNano(0);
+            Cita cita = citaRepository.save(new Cita(null, t, "Consulta", "Consulta médica", EstadoCita.PENDIENTE, null, mascota1, null, null, null));
+
+            PagoCreateDTO pagoReq = PagoCreateDTO.builder()
+                    .metodo("YAPE")
+                    .tipoComprobante("Boleta")
+                    .build();
+
+            String createdStr = mockMvc.perform(post("/api/citas/" + cita.getId() + "/pagos")
+                            .header("Authorization", "Bearer " + tokenFor(clienteUser1))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(pagoReq)))
+                    .andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsString();
+
+            Long pagoId = objectMapper.readTree(createdStr).get("id").asLong();
+
+            // First confirmation succeeds and updates metodo if changed in modal
+            mockMvc.perform(post("/api/pagos/" + pagoId + "/procesar")
+                            .header("Authorization", "Bearer " + tokenFor(clienteUser1))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of("success", true, "metodo", "PLIN"))))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.estado", is("COMPLETADO")))
+                    .andExpect(jsonPath("$.metodo", is("PLIN")))
+                    .andExpect(jsonPath("$.serie", is("BA64")))
+                    .andExpect(jsonPath("$.numero", is("0000000001")));
+
+            // Second confirmation on COMPLETADO payment must fail with 400
+            mockMvc.perform(post("/api/pagos/" + pagoId + "/procesar")
+                            .header("Authorization", "Bearer " + tokenFor(clienteUser1))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of("success", true))))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.detail", containsString("El pago ya se encuentra completado")));
+
+            ComprobanteSeq seq = comprobanteSeqRepository.findBySerie("BA64").orElse(null);
+            assertNotNull(seq);
+            assertEquals(1, seq.getUltimoNumero());
+
+            Pago persisted = pagoRepository.findById(pagoId).orElse(null);
+            assertNotNull(persisted);
+            assertEquals("COMPLETADO", persisted.getEstado());
+            assertEquals("0000000001", persisted.getNumero());
+
+            // A FALLIDO payment can still be retried and completed
+            Cita citaRetry = citaRepository.save(new Cita(null, t.plusHours(1), "Control", "Control / Seguimiento", EstadoCita.PENDIENTE, null, mascota1, null, null, null));
+            String retryStr = mockMvc.perform(post("/api/citas/" + citaRetry.getId() + "/pagos")
+                            .header("Authorization", "Bearer " + tokenFor(clienteUser1))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(pagoReq)))
+                    .andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsString();
+            Long retryPagoId = objectMapper.readTree(retryStr).get("id").asLong();
+
+            mockMvc.perform(post("/api/pagos/" + retryPagoId + "/procesar")
+                            .header("Authorization", "Bearer " + tokenFor(clienteUser1))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of("success", false))))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.estado", is("FALLIDO")));
+
+            mockMvc.perform(post("/api/pagos/" + retryPagoId + "/procesar")
+                            .header("Authorization", "Bearer " + tokenFor(clienteUser1))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of("success", true))))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.estado", is("COMPLETADO")))
+                    .andExpect(jsonPath("$.numero", is("0000000002")));
         }
     }
 }

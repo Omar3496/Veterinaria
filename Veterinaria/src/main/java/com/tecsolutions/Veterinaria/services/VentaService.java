@@ -6,6 +6,7 @@ import com.tecsolutions.Veterinaria.mapper.NotaCreditoMapper;
 import com.tecsolutions.Veterinaria.mapper.VentaMapper;
 import com.tecsolutions.Veterinaria.model.*;
 import com.tecsolutions.Veterinaria.repository.*;
+import com.tecsolutions.Veterinaria.security.SecurityUtils;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
@@ -35,7 +36,7 @@ public class VentaService {
     private final StockAlmacenRepository stockAlmacenRepository;
     private final NotaCreditoRepository notaCreditoRepository;
     private final DevolucionRepository devolucionRepository;
-    private final ComprobanteSeqRepository comprobanteSeqRepository;
+    private final ComprobanteService comprobanteService;
     private final ProductoService productoService;
     private final VentaMapper ventaMapper;
     private final DevolucionMapper devolucionMapper;
@@ -50,7 +51,7 @@ public class VentaService {
             StockAlmacenRepository stockAlmacenRepository,
             NotaCreditoRepository notaCreditoRepository,
             DevolucionRepository devolucionRepository,
-            ComprobanteSeqRepository comprobanteSeqRepository,
+            ComprobanteService comprobanteService,
             ProductoService productoService,
             VentaMapper ventaMapper,
             DevolucionMapper devolucionMapper,
@@ -63,7 +64,7 @@ public class VentaService {
         this.stockAlmacenRepository = stockAlmacenRepository;
         this.notaCreditoRepository = notaCreditoRepository;
         this.devolucionRepository = devolucionRepository;
-        this.comprobanteSeqRepository = comprobanteSeqRepository;
+        this.comprobanteService = comprobanteService;
         this.productoService = productoService;
         this.ventaMapper = ventaMapper;
         this.devolucionMapper = devolucionMapper;
@@ -75,7 +76,8 @@ public class VentaService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Usuario no encontrado"));
 
         Cliente cliente = null;
-        if ("Cliente".equalsIgnoreCase(currentRole) || currentUser.getRol() == RolEnum.CLIENTE) {
+        boolean isCliente = SecurityUtils.isClienteRole(currentRole) || currentUser.getRol() == RolEnum.CLIENTE;
+        if (isCliente) {
             cliente = clienteRepository.findByUsuarioId(currentUser.getId())
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cliente no encontrado"));
             dto.setClienteId(cliente.getId());
@@ -179,8 +181,8 @@ public class VentaService {
             stockAlmacenRepository.save(stockDisp);
             productoRepository.save(prod);
 
-            double pu = det.getPrecioUnitario() != null ? det.getPrecioUnitario() : (prod.getPrecio() != null ? prod.getPrecio() : 0.0);
-            total += cantidad * pu;
+            double pu = resolveUnitPrice(prod, det, isCliente);
+            total += Math.round(cantidad * pu * 100.0) / 100.0;
         }
 
         total = Math.round(total * 100.0) / 100.0;
@@ -201,26 +203,7 @@ public class VentaService {
         // Generate pickup code and correlative receipt
         String codigoRecojo = generarCodigoRecojo();
         String serie = "Factura".equals(tipoComp) ? "FA64" : "BA64";
-
-        ComprobanteSeq seq = comprobanteSeqRepository.findBySerie(serie)
-                .orElseGet(() -> {
-                    int ultimo = 0;
-                    List<Venta> ventasPorSerie = ventaRepository.findBySerie(serie);
-                    for (Venta v : ventasPorSerie) {
-                        if (v.getNumero() != null && v.getNumero().matches("\\d+")) {
-                            try {
-                                ultimo = Math.max(ultimo, Integer.parseInt(v.getNumero()));
-                            } catch (NumberFormatException ignored) {
-                            }
-                        }
-                    }
-                    ComprobanteSeq nuevo = new ComprobanteSeq(null, serie, ultimo);
-                    return comprobanteSeqRepository.saveAndFlush(nuevo);
-                });
-
-        seq.setUltimoNumero(seq.getUltimoNumero() + 1);
-        comprobanteSeqRepository.save(seq);
-        String numero = String.format("%010d", seq.getUltimoNumero());
+        String numero = comprobanteService.siguienteNumero(serie);
 
         Venta venta = new Venta();
         venta.setCliente(cliente);
@@ -241,8 +224,8 @@ public class VentaService {
 
         for (DetalleVentaCreateDTO det : dto.getDetalles()) {
             Producto prod = productoRepository.findById(det.getProductoId()).orElseThrow();
-            double pu = det.getPrecioUnitario() != null ? det.getPrecioUnitario() : (prod.getPrecio() != null ? prod.getPrecio() : 0.0);
-            double subtotal = det.getCantidad() * pu;
+            double pu = resolveUnitPrice(prod, det, isCliente);
+            double subtotal = Math.round(det.getCantidad() * pu * 100.0) / 100.0;
 
             DetalleVenta dv = new DetalleVenta();
             dv.setVenta(venta);
@@ -381,7 +364,23 @@ public class VentaService {
         }
 
         String tipoDevolucion = "NOTA_CREDITO".equalsIgnoreCase(req.getTipo()) ? "NOTA_CREDITO" : "EXTORNO";
-        double monto = Math.round((req.getMonto() != null && req.getMonto() > 0 ? req.getMonto() : (venta.getTotal() != null ? venta.getTotal() : 0.0)) * 100.0) / 100.0;
+        double totalPagado = Math.round((venta.getTotal() != null ? venta.getTotal() : 0.0) * 100.0) / 100.0;
+        double monto;
+        if (req.getMonto() != null) {
+            if (!Double.isFinite(req.getMonto()) || req.getMonto() <= 0) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "El monto de devolución debe ser mayor a 0");
+            }
+            if (req.getMonto() > totalPagado) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "El monto de devolución no puede superar el total pagado de la venta (" + totalPagado + ")");
+            }
+            monto = Math.round(req.getMonto() * 100.0) / 100.0;
+            if (monto <= 0) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "El monto de devolución debe ser mayor a 0");
+            }
+        } else {
+            monto = totalPagado;
+        }
         Long notaId = null;
 
         if ("NOTA_CREDITO".equals(tipoDevolucion)) {
@@ -444,6 +443,19 @@ public class VentaService {
         return devolucionRepository.findAllByOrderByFechaDesc(pageable).stream()
                 .map(devolucionMapper::toDTO)
                 .toList();
+    }
+
+    private double resolveUnitPrice(Producto prod, DetalleVentaCreateDTO det, boolean isCliente) {
+        Double precio = isCliente
+                ? prod.getPrecio()
+                : (det.getPrecioUnitario() != null ? det.getPrecioUnitario() : prod.getPrecio());
+        if (precio == null || !Double.isFinite(precio) || precio <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    isCliente
+                            ? "El producto '" + prod.getNombre() + "' no tiene un precio válido"
+                            : "El precio unitario debe ser mayor a 0");
+        }
+        return precio;
     }
 
     private void revertirStockVenta(Venta venta, Usuario usuario, String tipo) {

@@ -5,6 +5,7 @@ import com.tecsolutions.Veterinaria.model.*;
 import com.tecsolutions.Veterinaria.repository.*;
 import com.tecsolutions.Veterinaria.security.JwtUtil;
 import com.tecsolutions.Veterinaria.security.RateLimitingFilter;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -74,6 +75,9 @@ public class ConsultasAndVacunasIntegrationTests {
     private StockAlmacenRepository stockAlmacenRepository;
 
     @Autowired
+    private MovimientoStockRepository movimientoStockRepository;
+
+    @Autowired
     private AuditoriaRepository auditoriaRepository;
 
     @Autowired
@@ -124,6 +128,7 @@ public class ConsultasAndVacunasIntegrationTests {
         consultaRepository.deleteAll();
         citaRepository.deleteAll();
         examenAuxiliarRepository.deleteAll();
+        movimientoStockRepository.deleteAll();
         stockAlmacenRepository.deleteAll();
         productoRepository.deleteAll();
         mascotaRepository.deleteAll();
@@ -716,6 +721,23 @@ public class ConsultasAndVacunasIntegrationTests {
             // Check stock deduction in StockAlmacen
             StockAlmacen sa = stockAlmacenRepository.findByProductoIdAndAlmacen(vacunaRabiaProd.getId(), "Disponible").orElseThrow();
             assertEquals(9, sa.getCantidad());
+
+            // Check immutable VACUNA Kardex movement via GET /api/movimientos-stock
+            mockMvc.perform(get("/api/movimientos-stock")
+                            .header("Authorization", "Bearer " + tokenFor(adminUser)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$", hasSize(1)))
+                    .andExpect(jsonPath("$[0].producto_id", is(vacunaRabiaProd.getId().intValue())))
+                    .andExpect(jsonPath("$[0].tipo_movimiento", is("VACUNA")))
+                    .andExpect(jsonPath("$[0].cantidad", is(-1)))
+                    .andExpect(jsonPath("$[0].usuario_id", is(vetUser.getId().intValue())))
+                    .andExpect(jsonPath("$[0].usuario_nombre", is("vet")))
+                    .andExpect(jsonPath("$[0].referencia", containsString("Mascota #" + mascota1.getId())));
+        }
+
+        @AfterEach
+        void cleanKardex() {
+            movimientoStockRepository.deleteAll();
         }
 
         @Test

@@ -4,6 +4,7 @@ export default function StatusBadge({ status, size = 'default' }) {
   const variants = {
     activo: 'bg-emerald-50 text-emerald-700 border border-emerald-200',
     pendiente: 'bg-amber-50 text-amber-700 border border-amber-200',
+    programada: 'bg-sky-50 text-sky-700 border border-sky-200',
     vencido: 'bg-rose-50 text-rose-700 border border-rose-200',
     cancelado: 'bg-slate-100 text-slate-600 border border-slate-200',
     completado: 'bg-emerald-50 text-emerald-700 border border-emerald-200',

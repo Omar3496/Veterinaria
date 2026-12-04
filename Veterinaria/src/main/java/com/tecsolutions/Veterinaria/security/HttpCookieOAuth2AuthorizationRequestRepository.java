@@ -35,7 +35,10 @@ public class HttpCookieOAuth2AuthorizationRequestRepository
 
     public HttpCookieOAuth2AuthorizationRequestRepository(
             ObjectMapper objectMapper,
-            @Value("${jwt.secret}") String secret) {
+            @Value("${jwt.secret:${SECRET_KEY:}}") String secret) {
+        if (secret == null || secret.isBlank()) {
+            throw new IllegalStateException("JWT secret key (jwt.secret or SECRET_KEY) must be configured.");
+        }
         this.objectMapper = objectMapper;
         this.signingKey = secret.getBytes(StandardCharsets.UTF_8);
     }

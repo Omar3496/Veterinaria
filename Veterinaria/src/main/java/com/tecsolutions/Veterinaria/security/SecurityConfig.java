@@ -99,7 +99,7 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.GET, "/api/productos").permitAll()
                 .requestMatchers("/dashboard/**", "/dashboard", "/dashboard-critico/**", "/dashboard-critico").permitAll()
                 .requestMatchers(HttpMethod.GET, "/").permitAll()
-                .requestMatchers("/h2-console/**").permitAll()
+                .requestMatchers("/h2-console/**").hasAnyRole("Administrador", "ADMIN")
                 .requestMatchers("/api/usuarios/**").hasAnyRole("Administrador", "ADMIN")
                 .requestMatchers("/api/auditoria/**").hasAnyRole("Administrador", "ADMIN")
                 .requestMatchers("/api/**").authenticated()
